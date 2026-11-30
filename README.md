@@ -224,8 +224,9 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 `source/` 子目录不参与 embed，避免把高清原图打进二进制。
 
 **音效**
-`sound.go` 直接用方波算出 PCM 数据（16 位、双声道、44100Hz），
-交给 `audio.NewPlayerFromBytes` 播放。受伤、死亡音效 `hurt.mp3` / `death.mp3`
+跳跃、得分音效由 `sound.go` 直接用代码算出 PCM 数据（16 位、双声道、44100Hz），
+交给 `audio.NewPlayerFromBytes` 播放：跳跃是一记合成的底鼓（音高快速下滑 + 指数衰减 + 鼓槌短音），
+得分是两段方波。受伤、死亡音效 `hurt.mp3` / `death.mp3`
 用 `go:embed` 打包进二进制，运行时由 `audio/mp3` 流式解码，并按音频上下文的采样率重采样。
 没有音频设备时会自动静音，不影响游戏。
 

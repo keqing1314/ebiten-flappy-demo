@@ -48,7 +48,7 @@ func (s *playScene) Update(g *Game) error {
 	// 1. 处理输入：按一次跳一次。
 	if g.input.JumpJustPressed() {
 		s.player.Jump()
-		g.sfx.Flap()
+		g.sfx.Jump()
 	}
 
 	// 2. 推进物理模拟与场景卷动。顺序很重要：

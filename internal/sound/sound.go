@@ -1,11 +1,11 @@
 // Package sound 负责游戏的全部音效。
 //
-// 拍翅膀、得分两个短音效用代码现场合成：Ebitengine 的 audio 包播放的是
+// 跳跃、得分两个短音效用代码现场合成：Ebitengine 的 audio 包播放的是
 // 「原始 PCM 数据」（16 位有符号整数、双声道、左右声道交错、小端序），
-// 只要把一串 []byte 交给它就能发声，于是这里用方波算出几个 8-bit 风格的效果音。
+// 只要把一串 []byte 交给它就能发声。跳跃是一记合成的底鼓，得分是两段方波。
 //
-// 受伤、死亡两个音效则是随包内嵌的 mp3 文件（hurt.mp3 / death.mp3），用 go:embed 打进二进制，
-// 运行时由 audio/mp3 解码成 PCM 流再交给播放器——这也是加载音频文件的标准做法。
+// 受伤、死亡两个音效则是随包内嵌的 mp3 文件（hurt.mp3 / death.mp3），
+// 用 go:embed 打进二进制，运行时由 audio/mp3 解码成 PCM 流再交给播放器——这也是加载音频文件的标准做法。
 package sound
 
 import (
@@ -37,7 +37,7 @@ const SampleRate = 44100
 // 如果运行环境没有可用的音频设备（例如某些远程桌面、无音卡的服务器），
 // Load 会返回一个所有字段都为 nil 的 Sound，此时所有播放方法都是空操作，游戏照常运行。
 type Sound struct {
-	flap  *audio.Player // 拍翅膀
+	jump  *audio.Player // 跳跃（合成底鼓）
 	score *audio.Player // 得分
 	hurt  *audio.Player // 受伤（掉一颗心）
 	death *audio.Player // 死亡（血量耗尽）
@@ -54,7 +54,7 @@ func Load() *Sound {
 	// NewPlayerFromBytes 会把整段 PCM 数据包成一个可重复播放的播放器。
 	// 每个音效互不干扰，所以各自持有一个播放器。
 	return &Sound{
-		flap:  ctx.NewPlayerFromBytes(render(sweep(520, 900), 0.08, 0.35)),
+		jump:  ctx.NewPlayerFromBytes(renderKick(0.18, 0.7)),
 		score: ctx.NewPlayerFromBytes(render(twoTone(880, 1320), 0.16, 0.35)),
 		hurt:  newMP3Player(ctx, "hurt.mp3", hurtMP3),
 		death: newMP3Player(ctx, "death.mp3", deathMP3),
@@ -79,8 +79,8 @@ func newMP3Player(ctx *audio.Context, name string, data []byte) *audio.Player {
 	return p
 }
 
-// Flap 播放「拍翅膀」音效。
-func (s *Sound) Flap() { play(s.flap) }
+// Jump 播放「跳跃」音效（每次拍翅膀时触发）。
+func (s *Sound) Jump() { play(s.jump) }
 
 // Score 播放「得分」音效。
 func (s *Sound) Score() { play(s.score) }
@@ -122,13 +122,6 @@ func newContext() (ctx *audio.Context, err error) {
 // 把频率写成进度相关的函数，就能很方便地做滑音。
 type waveform func(progress float64) float64
 
-// sweep 返回一个音高从 from 线性滑到 to 的频率函数。
-func sweep(from, to float64) waveform {
-	return func(progress float64) float64 {
-		return from + (to-from)*progress
-	}
-}
-
 // twoTone 返回一个「前半段低、后半段高」的频率函数，常用于得分提示音。
 func twoTone(low, high float64) waveform {
 	return func(progress float64) float64 {
@@ -162,6 +155,40 @@ func render(w waveform, seconds, volume float64) []byte {
 		v := int16(sample * envelope * math.MaxInt16)
 
 		// 左右声道写入相同的采样值。
+		binary.LittleEndian.PutUint16(buf[i*bytesPerSample:], uint16(v))
+		binary.LittleEndian.PutUint16(buf[i*bytesPerSample+2:], uint16(v))
+	}
+
+	return buf
+}
+
+// renderKick 合成一记底鼓（kick drum），用作跳跃音效。
+//
+// 底鼓由两层声音叠成：
+//   - 鼓身：正弦波音高从高快速滑到低，音量指数衰减，形成「咚」的下沉感；
+//   - 鼓槌：开头几毫秒叠一个更高频的短音，模拟鼓皮被敲中的「啪」。
+//
+// 最后再线性淡出收尾，避免波形被硬截断产生爆音。
+func renderKick(seconds, volume float64) []byte {
+	const bytesPerSample = 4 // 双声道 × 2 字节
+
+	n := int(SampleRate * seconds)
+	buf := make([]byte, n*bytesPerSample)
+
+	var phase float64 // 累加相位，单位是「周期」
+	for i := 0; i < n; i++ {
+		t := float64(i) / SampleRate
+		progress := float64(i) / float64(n)
+
+		// 音高从约 170Hz 指数滑落，几十毫秒后沉到 50Hz 附近。
+		freq := 50 + 120*math.Exp(-t*30)
+		phase += freq / SampleRate
+
+		body := math.Sin(2*math.Pi*phase) * math.Exp(-t*18)
+		click := math.Sin(2*math.Pi*900*t) * math.Exp(-t*140) * 0.35
+
+		v := int16((body + click) * (1 - progress) * volume * math.MaxInt16)
+
 		binary.LittleEndian.PutUint16(buf[i*bytesPerSample:], uint16(v))
 		binary.LittleEndian.PutUint16(buf[i*bytesPerSample+2:], uint16(v))
 	}
