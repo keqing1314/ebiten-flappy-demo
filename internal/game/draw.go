@@ -80,7 +80,12 @@ func drawTextCentered(dst *ebiten.Image, s string, face *text.GoTextFace, y floa
 
 // fillOverlay 在整个画面上盖一层半透明黑，用来「压暗」背景。
 func fillOverlay(dst *ebiten.Image, alpha uint8) {
-	vector.FillRect(dst, 0, 0, ScreenWidth, ScreenHeight, color.RGBA{A: alpha}, false)
+	fillScreen(dst, color.RGBA{A: alpha})
+}
+
+// fillScreen 用纯色铺满整个画面。
+func fillScreen(dst *ebiten.Image, clr color.Color) {
+	vector.FillRect(dst, 0, 0, ScreenWidth, ScreenHeight, clr, false)
 }
 
 // optionButtonBorder 是菜单选项按钮（难度、显示模式、暂停/失败菜单）共用的描边宽度。

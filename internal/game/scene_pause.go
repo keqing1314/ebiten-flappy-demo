@@ -103,9 +103,15 @@ func (s *pauseScene) Update(g *Game) error {
 }
 
 func (s *pauseScene) Draw(g *Game, screen *ebiten.Image) {
-	// 先画暂停前的画面，再压暗，最后叠上菜单。
-	s.prev.Draw(g, screen)
-	fillOverlay(screen, 170)
+	// 只有「游戏进行中」的画面才适合当暂停菜单的背景（定格那一刻的场景，只有 HUD 没有菜单）。
+	// 标题、失败、通关画面本身已经带着按钮和文字，直接画出来会和暂停菜单叠在一起看不清，
+	// 所以这些场景只铺一层不透明的深色底，保证同一时刻只显示一个界面。
+	if playing, ok := s.prev.(*playScene); ok {
+		playing.Draw(g, screen)
+		fillOverlay(screen, 170)
+	} else {
+		fillScreen(screen, color.RGBA{R: 0x0d, G: 0x09, B: 0x0b, A: 0xff})
+	}
 
 	drawTextCentered(screen, "PAUSED", g.fontLarge, 80, color.White)
 
