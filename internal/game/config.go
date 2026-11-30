@@ -36,6 +36,11 @@ const (
 	// GroundTop 是地面上边缘的 y 坐标，也是角色的站立高度。
 	GroundTop = ScreenHeight - GroundHeight
 
+	// FlameSpacing 是熔岩地面上相邻火苗的横向间距（像素）。
+	FlameSpacing = 110.0
+	// FlameFrameTicks 是火苗动画每帧持续的 tick 数，越小跳得越快。
+	FlameFrameTicks = 7
+
 	// 第一关（分数 < LevelTwoScore）是普通地面，第二关换成熔岩地面；
 	// 达到 ClearScore 分即通关。
 	LevelTwoScore = 50

@@ -29,6 +29,7 @@ import (
 // 在 144Hz 显示器上「跑得特别快」的原因（也就是常说的画面撕裂/垂直同步话题）。
 type Game struct {
 	assets    *assets.Assets
+	fontTiny  *text.GoTextFace // 8px，路牌等小字
 	fontSmall *text.GoTextFace // 16px，提示文字
 	fontLarge *text.GoTextFace // 32px，标题与分数
 	sfx       *sound.Sound
@@ -54,6 +55,7 @@ func New() (*Game, error) {
 
 	g := &Game{
 		assets:    a,
+		fontTiny:  a.NewFace(8),
 		fontSmall: a.NewFace(16),
 		fontLarge: a.NewFace(32),
 		sfx:       sound.Load(),

@@ -143,15 +143,57 @@ func (s *playScene) Draw(g *Game, screen *ebiten.Image) {
 // 游戏结束画面会复用它，把失败那一刻的画面定格在背景上。
 func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 	drawBackground(screen, g.assets.Sky)
+	// 熔岩区域会从右侧逐渐揭开熔岩洞背景；边界和地面共用同一个 lavaStart。
+	s.ground.DrawCaveBackground(screen, g.assets.Cave)
 	for _, p := range s.pipes.Pipes() {
-		p.Draw(screen, g.assets.Wall)
+		// 熔岩洞里的障碍物换成石钟乳 / 石笋，和背景、地面风格保持一致。
+		if s.ground.KindAt(p.X+PipeWidth/2) == GroundLava {
+			p.DrawCave(screen, g.assets.Stalactite)
+		} else {
+			p.Draw(screen, g.assets.Wall)
+		}
 		if it := p.Item(); it != nil {
 			it.Draw(screen, itemImage(g.assets, it.Kind))
 		}
 	}
-	// 地面画在管子之后，盖住伸进地面的那一段；角色再画在地面之上。
-	s.ground.Draw(screen, g.assets.GroundNormal, g.assets.GroundLava)
+	// 地面画在管子之后，盖住伸进地面的那一段；路牌和角色再依次画上去。
+	s.ground.Draw(screen, g.assets.GroundNormal, g.assets.GroundLava, g.assets.LavaEdge, g.assets.LavaFlames)
+	s.drawLevelSign(g, screen)
 	s.player.Draw(screen, s.playerImage(g), s.playerAlpha())
+}
+
+// 路牌木牌上的文字区域（相对贴图左上角）。
+const (
+	signBoardX = 10.0
+	signBoardY = 10.0
+	signBoardW = 60.0
+	signBoardH = 16.0
+
+	// levelSignGap 是路牌和焦黑过渡带之间的留白，让玩家在进入熔岩前提前看到提示。
+	levelSignGap = 76.0
+)
+
+// drawLevelSign 在熔岩入口前画一块指向第二关的路牌。
+// 路牌和熔岩边界一起向左滚动，玩家会先看到提示，再走进熔岩区域。
+func (s *playScene) drawLevelSign(g *Game, screen *ebiten.Image) {
+	if !s.ground.HasLava() {
+		return
+	}
+
+	sign := g.assets.Signpost
+	signW := float64(sign.Bounds().Dx())
+	signH := float64(sign.Bounds().Dy())
+	edgeW := float64(g.assets.LavaEdge.Bounds().Dx())
+	x := s.ground.LavaStart() - edgeW - levelSignGap - signW
+	if x+signW < 0 || x > ScreenWidth {
+		return
+	}
+
+	y := GroundTop - signH
+	drawSprite(screen, sign, x, y)
+	drawTextCenteredIn(screen, "LEVEL 2", g.fontTiny,
+		Rect{X: x + signBoardX, Y: y + signBoardY, W: signBoardW, H: signBoardH},
+		color.RGBA{R: 0x40, G: 0x22, B: 0x0c, A: 0xff})
 }
 
 // playerImage 返回当前飞行姿态对应的贴图。

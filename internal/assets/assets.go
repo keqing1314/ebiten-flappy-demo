@@ -28,6 +28,9 @@ var imageFS embed.FS
 // 帧序列从「挺身向上」过渡到「微微俯冲」，绘制时按角色的竖直速度选择。
 const PlayerFrameCount = 2
 
+// LavaFlameFrameCount 是熔岩地表火苗的动画帧数，对应 images/lava_flame0.png ~ lava_flame2.png。
+const LavaFlameFrameCount = 3
+
 // Assets 是加载完成的资源集合。
 //
 // 贴图在加载时就已经解码并上传到 GPU（*ebiten.Image），
@@ -41,6 +44,13 @@ type Assets struct {
 	// 地面贴图（80x40），由 tools/gen_ground.py 程序化生成，横向平铺时没有接缝。
 	GroundNormal *ebiten.Image // 普通地面
 	GroundLava   *ebiten.Image // 熔岩地面
+
+	// 熔岩洞的场景资源（同样由 tools/gen_ground.py 生成）。
+	Cave       *ebiten.Image   // 洞窟背景，640x360，带洞顶和背景石钟乳
+	Stalactite *ebiten.Image   // 石钟乳 / 石笋贴图，41x160，下半截垂直翻转使用
+	LavaEdge   *ebiten.Image   // 普通地面与熔岩地面的焦黑过渡带，24x40
+	Signpost   *ebiten.Image   // 指向第二关的路牌，84x58
+	LavaFlames []*ebiten.Image // 熔岩地表跳动的火苗动画帧
 
 	// PlayerFrames 是主角的飞行姿态动画帧（77x75），从挺身到微微俯冲依次排列。
 	PlayerFrames []*ebiten.Image
@@ -77,6 +87,27 @@ func Load() (*Assets, error) {
 	}
 	if a.GroundLava, _, err = ebitenutil.NewImageFromFileSystem(dir, "ground_lava.png"); err != nil {
 		return nil, fmt.Errorf("加载 ground_lava.png 失败: %w", err)
+	}
+	if a.Cave, _, err = ebitenutil.NewImageFromFileSystem(dir, "cave_bg.png"); err != nil {
+		return nil, fmt.Errorf("加载 cave_bg.png 失败: %w", err)
+	}
+	if a.Stalactite, _, err = ebitenutil.NewImageFromFileSystem(dir, "stalactite.png"); err != nil {
+		return nil, fmt.Errorf("加载 stalactite.png 失败: %w", err)
+	}
+	if a.LavaEdge, _, err = ebitenutil.NewImageFromFileSystem(dir, "lava_edge.png"); err != nil {
+		return nil, fmt.Errorf("加载 lava_edge.png 失败: %w", err)
+	}
+	if a.Signpost, _, err = ebitenutil.NewImageFromFileSystem(dir, "signpost.png"); err != nil {
+		return nil, fmt.Errorf("加载 signpost.png 失败: %w", err)
+	}
+	a.LavaFlames = make([]*ebiten.Image, LavaFlameFrameCount)
+	for i := 0; i < LavaFlameFrameCount; i++ {
+		name := fmt.Sprintf("lava_flame%d.png", i)
+		img, _, err := ebitenutil.NewImageFromFileSystem(dir, name)
+		if err != nil {
+			return nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+		}
+		a.LavaFlames[i] = img
 	}
 	// 主角的动画帧：第 0 帧同时用作标题画面贴图和窗口图标。
 	a.PlayerFrames = make([]*ebiten.Image, PlayerFrameCount)

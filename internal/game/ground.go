@@ -17,9 +17,6 @@ const (
 	GroundLava                     // 熔岩地面：接触会掉血
 )
 
-// lavaEdgeColor 是普通地面与熔岩交界处的焦黑边缘。
-var lavaEdgeColor = color.RGBA{R: 24, G: 12, B: 10, A: 0xff}
-
 // Ground 是铺满屏幕底部的地面。
 //
 // 地面由可无缝平铺的贴图横向重复绘制而成，始终覆盖整个画面宽度、不会出现缺口；
@@ -32,6 +29,7 @@ type Ground struct {
 	offset    float64
 	lavaOn    bool    // 是否已经进入熔岩关
 	lavaStart float64 // 熔岩区域的左边界（屏幕 x）
+	ticks     int     // 已经运行了多少 tick，用来驱动火焰动画
 }
 
 // SetKind 设置当前关卡的地面类型。第一次切换到熔岩地面时，
@@ -51,31 +49,101 @@ func (g *Ground) KindAt(x float64) GroundKind {
 	return GroundNormal
 }
 
+// HasLava 报告是否已经进入熔岩关。
+func (g *Ground) HasLava() bool {
+	return g.lavaOn
+}
+
+// LavaStart 返回熔岩区域当前的左边界（屏幕坐标）。
+func (g *Ground) LavaStart() float64 {
+	return g.lavaStart
+}
+
 // Update 按世界卷动速度推进地面偏移，让熔岩边界和地面同速左移。
 func (g *Ground) Update(speed float64) {
 	g.offset += speed
+	g.ticks++
 	if g.lavaOn {
 		g.lavaStart -= speed
 	}
 }
 
 // Draw 绘制地面。普通地面铺满整个宽度；如果熔岩区域已经进入画面，
-// 再从熔岩边界向右覆盖一层熔岩贴图。
-func (g *Ground) Draw(dst, normal, lava *ebiten.Image) {
-	if !g.lavaOn || g.lavaStart >= ScreenWidth {
+// 再从熔岩边界向右覆盖一层熔岩贴图，并在交界处放上焦黑过渡带。
+func (g *Ground) Draw(dst, normal, lava, edge *ebiten.Image, flames []*ebiten.Image) {
+	switch {
+	case !g.lavaOn || g.lavaStart >= ScreenWidth:
 		drawGroundTiles(dst, normal, g.offset)
-		return
-	}
-	if g.lavaStart <= 0 {
+	case g.lavaStart <= 0:
 		drawGroundTiles(dst, lava, g.offset)
+	default:
+		drawGroundTiles(dst, normal, g.offset)
+		drawGroundTilesFrom(dst, lava, g.offset, g.lavaStart)
+		if edge != nil {
+			edgeW := float64(edge.Bounds().Dx())
+			drawSprite(dst, edge, g.lavaStart-edgeW, GroundTop)
+		}
+	}
+
+	g.drawFlames(dst, flames)
+}
+
+// DrawCaveBackground 把洞窟背景只绘制在熔岩区域，和熔岩地面共用同一条边界。
+// 随着边界向左滚动，天空会被洞窟逐渐遮住，直到整个画面都变成熔岩洞。
+func (g *Ground) DrawCaveBackground(dst, cave *ebiten.Image) {
+	if !g.lavaOn {
 		return
 	}
 
-	drawGroundTiles(dst, normal, g.offset)
-	drawGroundTilesFrom(dst, lava, g.offset, g.lavaStart)
+	from := math.Max(g.lavaStart, 0)
+	if from >= ScreenWidth {
+		return
+	}
+	if from <= 0 {
+		dst.DrawImage(cave, nil)
+		return
+	}
 
-	// 给两种地面的交界加一条焦黑边缘，让它看起来像熔岩烧过来的边界。
-	vector.FillRect(dst, float32(g.lavaStart)-1, float32(GroundTop), 2, float32(GroundHeight), lavaEdgeColor, false)
+	// 洞口左侧压暗天空，避免明亮的天空和深色洞穴之间出现一条生硬的竖线。
+	const shadowWidth = 48
+	for i := 0; i < shadowWidth; i++ {
+		x := from - float64(i)
+		if x < 0 {
+			break
+		}
+		t := 1 - float64(i)/shadowWidth
+		vector.FillRect(dst, float32(x), 0, 1, float32(GroundTop),
+			color.RGBA{A: uint8(110 * t * t)}, false)
+	}
+
+	// 洞窟背景跟着边界一起向左滑入，画面里的岩石和洞顶会随世界移动。
+	op := &ebiten.DrawImageOptions{}
+	op.GeoM.Translate(from, 0)
+	dst.DrawImage(cave, op)
+}
+
+// drawFlames 在熔岩区域上方绘制跳动的火苗。
+// 火苗位置按地面 offset 对齐，因此会跟着地面一起滚动；帧索引由 ticks 和火苗序号共同决定，
+// 相邻火苗的动画错开，看起来更像是随机跳动。
+func (g *Ground) drawFlames(dst *ebiten.Image, frames []*ebiten.Image) {
+	if !g.lavaOn || len(frames) == 0 {
+		return
+	}
+
+	lavaFrom := math.Max(g.lavaStart, 0)
+	start := -math.Mod(g.offset, FlameSpacing)
+	for i, x := 0, start; x < ScreenWidth; x, i = x+FlameSpacing, i+1 {
+		frame := frames[(g.ticks/FlameFrameTicks+i)%len(frames)]
+		b := frame.Bounds()
+		w, h := float64(b.Dx()), float64(b.Dy())
+		if x+w/2 < lavaFrom {
+			continue
+		}
+
+		// 上下轻微浮动，让火苗有「跳动」的感觉。
+		bob := math.Sin(float64(g.ticks)/9+float64(i)*1.3) * 1.5
+		drawSprite(dst, frame, x, GroundTop-h+2+bob)
+	}
 }
 
 // drawGroundTiles 把 tile 从屏幕左边缘开始平铺，图案与全局 offset 对齐。

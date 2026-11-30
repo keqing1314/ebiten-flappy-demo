@@ -58,16 +58,21 @@ go build -o ebiten-flappy-demo.exe .
 屏幕底部始终铺满一条连续滚动的地面（`ground.go`）：贴图 80x40，由
 `tools/gen_ground.py` 程序化生成，横向平铺时没有接缝，也不会出现缺口。关卡由分数决定：
 
-| 分数 | 关卡 | 地面 | 接触效果 |
-| --- | --- | --- | --- |
-| 0 ~ 49 | LEVEL 1 | 普通地面 | 不扣血，可以站在上面 |
-| 50 ~ 119 | LEVEL 2 | 熔岩地面 | 扣 1 颗心（受无敌时间限制） |
-| 120 | 通关 | — | 进入 `GAME CLEAR` 画面 |
+| 分数 | 关卡 | 背景 | 地面 | 障碍物 | 接触效果 |
+| --- | --- | --- | --- | --- | --- |
+| 0 ~ 49 | LEVEL 1 | 天空 | 普通地面 | 管道 | 不扣血，可以站在上面 |
+| 50 ~ 119 | LEVEL 2 | 熔岩洞（洞顶） | 熔岩地面 | 石钟乳 / 石笋 | 扣 1 颗心（受无敌时间限制） |
+| 120 | 通关 | — | — | — | 进入 `GAME CLEAR` 画面 |
 
 - 地面是实心的：角色掉到地面顶部会被托住，竖直速度清零，不会陷到画面底部。
 - 进入第二关时不会瞬间整块切换：熔岩区域从屏幕右侧出现，随地面同速向左滚动，
-  角色真正走进熔岩区域后才开始扣血，交界处会画一条焦黑边缘。滚动偏移保持不变，
-  地面始终连续覆盖整个画面宽度。
+  角色真正走进熔岩区域后才开始扣血。交界处会放一段焦黑过渡带，而不是生硬的竖线；
+  滚动偏移保持不变，地面始终连续覆盖整个画面宽度。
+- 天空会被熔岩洞背景从右向左逐渐遮住，洞口附近会压暗天空形成过渡；
+  洞顶、背景石钟乳和洞壁都是深色岩层，第二关不再出现天空。
+- 熔岩区域内的障碍物会换成从洞顶垂下的石钟乳和从地面升起的石笋，贴图按空隙高度纵向拉伸，
+  不是给管道简单换色；熔岩地表会散布跳动的小火苗。
+- 熔岩入口前会出现一块写着 `LEVEL 2` 的路牌，和地面一起向左滚动，提前提示前方即将进入第二关。
 - 当前关卡显示在分数正下方；达到 120 分时立刻进入通关画面，复用结束画面的菜单。
 - 管子的空隙范围已经扣除了地面高度，保证空隙下边缘始终留在地面之上。
 
@@ -104,7 +109,7 @@ ebiten-flappy-demo/
 └── internal/
     ├── assets/
     │   ├── assets.go            go:embed 加载贴图与字体
-    │   ├── images/              sky / wall / ground_normal / ground_lava / feibi_fly0~1 / heart 与四个道具图标（嵌入二进制）
+    │   ├── images/              sky / wall / ground_normal / ground_lava / cave_bg / stalactite / lava_edge / signpost / lava_flame0~2 / feibi_fly0~1 / heart 与四个道具图标（嵌入二进制）
     │   └── source/              原始高清素材（不嵌入二进制）
     ├── game/
     │   ├── game.go              Game：实现 ebiten.Game（Update / Draw / Layout）
@@ -114,7 +119,7 @@ ebiten-flappy-demo/
     │   ├── scene_pause.go       暂停菜单（返回主界面 / 退出游戏）
     │   ├── scene_gameover.go    结束画面（重新开始 / 退出游戏）
     │   ├── player.go            主角：重力 + 跳跃的速度积分
-    │   ├── ground.go            地面：横向无缝平铺 + 连续滚动 + 熔岩边界滚入
+    │   ├── ground.go            地面 / 熔岩洞：平铺滚动、熔岩边界、火焰带、洞窟背景
     │   ├── level.go             关卡划分与每关的地面类型
     │   ├── difficulty.go        难度模式与卷动速度曲线
     │   ├── display.go           显示模式（窗口 / 全屏）
@@ -202,9 +207,11 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 **资源打包**
 `assets.go` 用 `//go:embed images/*.png` 把图片编译进二进制。
 主角的 2 张姿态帧 `images/feibi_fly0.png` ~ `feibi_fly1.png` 是把 `source/feibi_flyN.png`
-统一缩放到 77x75 后的运行时版本；两张地面贴图 `images/ground_normal.png` / `ground_lava.png`
-由 `tools/gen_ground.py` 直接生成（80x40，无需任何外部素材）。修改脚本里的配色后运行
-`py -3 tools/gen_ground.py` 即可重新生成（需要 Pillow）。
+统一缩放到 77x75 后的运行时版本；两张地面贴图 `images/ground_normal.png` / `ground_lava.png`、
+熔岩洞背景 `images/cave_bg.png`、石钟乳 `images/stalactite.png`、焦黑过渡带
+`images/lava_edge.png`、路牌 `images/signpost.png` 和 3 帧火苗 `images/lava_flame0~2.png`
+都由 `tools/gen_ground.py` 直接生成（无需任何外部素材）。
+修改脚本里的配色后运行 `py -3 tools/gen_ground.py` 即可重新生成（需要 Pillow）。
 `source/ground_normal_alt.png` / `ground_lava_alt.png` 是备用纹理（当前未使用）。
 `source/` 子目录不参与 embed，避免把高清原图打进二进制。
 
@@ -227,6 +234,8 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 | `JumpVelocity` | 每次拍翅膀的初速度 | -6.5 |
 | `MaxFallSpeed` | 下落速度上限 | 9.0 |
 | `GroundHeight` | 地面高度（像素） | 40 |
+| `FlameSpacing` | 熔岩地面相邻火苗的间距（像素） | 110 |
+| `FlameFrameTicks` | 火苗动画每帧持续时间（tick） | 7 |
 | `LevelTwoScore` | 进入第二关（熔岩地面）的分数 | 50 |
 | `ClearScore` | 通关分数 | 120 |
 | `ScrollSpeed` | 开局卷动速度（像素/tick） | 3.0 |

@@ -52,6 +52,43 @@ func (p *Pipe) Draw(dst, wall *ebiten.Image) {
 	drawSprite(dst, wall, p.X, p.GapY+PipeGapHeight)
 }
 
+// DrawCave 绘制熔岩洞里的石钟乳和石笋。
+//
+// 上半截从洞顶垂下，贴图底端的尖端对齐空隙上边缘；
+// 下半截从地面立起，同一张贴图垂直翻转，让尖端朝上对齐空隙下边缘。
+// 贴图会按空隙高度纵向拉伸，所以不管空隙位置在哪，石钟乳都正好从洞顶垂到空隙处。
+func (p *Pipe) DrawCave(dst, spike *ebiten.Image) {
+	if p.GapY > 0 {
+		drawSpike(dst, spike, p.X, 0, p.GapY, false)
+	}
+
+	bottomY := p.GapY + PipeGapHeight
+	if h := ScreenHeight - bottomY; h > 0 {
+		drawSpike(dst, spike, p.X, bottomY, h, true)
+	}
+}
+
+// drawSpike 把石钟乳贴图纵向拉伸到 h，并水平居中在 PipeWidth 的碰撞盒上。
+// flip 为 true 时垂直翻转，用来画从地面向上生长的石笋。
+func drawSpike(dst, img *ebiten.Image, x, y, h float64, flip bool) {
+	b := img.Bounds()
+	if h <= 0 || b.Dy() <= 0 {
+		return
+	}
+
+	scaleY := h / float64(b.Dy())
+	op := &ebiten.DrawImageOptions{}
+	if flip {
+		// 垂直翻转后，贴图的底端（尖端）会落在 y 处，顶端（基座）落在 y+h 处。
+		op.GeoM.Scale(1, -scaleY)
+		op.GeoM.Translate(x+(PipeWidth-float64(b.Dx()))/2, y+h)
+	} else {
+		op.GeoM.Scale(1, scaleY)
+		op.GeoM.Translate(x+(PipeWidth-float64(b.Dx()))/2, y)
+	}
+	dst.DrawImage(img, op)
+}
+
 // itemPicker 决定一根新管子是否携带道具，speed 是生成时的卷动速度。
 // 返回 false 表示这根管子没有道具。
 //
