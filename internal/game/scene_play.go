@@ -14,6 +14,8 @@ type playScene struct {
 	player *Player
 	pipes  *PipeField
 	health *Health
+	ground Ground     // 铺满屏幕底部的地面
+	level  Level      // 当前关卡，决定地面类型
 	rng    *rand.Rand // 道具生成用的随机数发生器
 	ticks  int        // 场景已经运行了多少个 tick，用于制作闪烁动画
 }
@@ -29,6 +31,7 @@ func newPlayScene(g *Game) *playScene {
 		player: NewPlayer(float64(size.Dx()), float64(size.Dy())),
 		pipes:  NewPipeField(seed, g.difficulty),
 		health: NewHealth(MaxHearts),
+		level:  LevelOne,
 		rng:    rand.New(rand.NewPCG(seed+1, seed>>1)),
 	}
 
@@ -53,9 +56,23 @@ func (s *playScene) Update(g *Game) error {
 	s.player.Update()
 	scoreBefore := s.pipes.Score()
 	s.pipes.Update(s.player.X)
-	if s.pipes.Score() > scoreBefore {
+	score := s.pipes.Score()
+	if score > scoreBefore {
 		g.sfx.Score()
 	}
+
+	// 达到通关分数，立刻进入通关画面。
+	if score >= ClearScore {
+		g.recordBest(score)
+		g.switchTo(newClearScene(s))
+		return nil
+	}
+
+	// 关卡由分数决定：第一关普通地面，第二关熔岩地面。
+	// 地面始终以同一速度连续滚动，切换关卡时不会出现缺口。
+	s.level = LevelAt(score)
+	s.ground.SetKind(s.level.GroundKind())
+	s.ground.Update(s.pipes.Speed())
 
 	// 3. 拾取道具：道具浮在空隙中心，角色经过时自动拾取。
 	//    先处理拾取再判定碰撞，这样刚捡到的头盔能立刻挡住同一 tick 的碰撞，
@@ -66,19 +83,28 @@ func (s *playScene) Update(g *Game) error {
 		}
 	}
 
-	// 4. 受伤判定：撞到管子、顶到天花板、掉到地板都会扣一次血
-	//    （有头盔时先消耗头盔的免疫次数，不扣心血）。
+	// 4. 与地面接触：地面是实心的，角色会被托住，不会陷进去。
+	//    普通地面可以安全站立，熔岩地面会持续扣血（无敌时间限制伤害频率）。
 	body := s.player.Rect()
-	hurt := s.pipes.Collides(body)
+	hurt := false
+	if body.Bottom() > GroundTop {
+		s.player.Y = GroundTop - body.H
+		s.player.VelY = 0
+		body = s.player.Rect()
+		if s.ground.Kind() == GroundLava {
+			hurt = true
+		}
+	}
+
+	// 5. 受伤判定：撞到管子、顶到天花板也会扣一次血
+	//    （有头盔时先消耗头盔的免疫次数，不扣心血）。
+	if s.pipes.Collides(body) {
+		hurt = true
+	}
 	if body.Y < 0 {
 		// 把角色贴回屏幕内，否则角色会有一半留在画面外，
 		// 而且结束画面上「定格」的角色也会被裁掉一半。
 		s.player.Y = 0
-		s.player.VelY = 0
-		hurt = true
-	}
-	if body.Bottom() > ScreenHeight {
-		s.player.Y = ScreenHeight - body.H
 		s.player.VelY = 0
 		hurt = true
 	}
@@ -101,8 +127,9 @@ func (s *playScene) Update(g *Game) error {
 func (s *playScene) Draw(g *Game, screen *ebiten.Image) {
 	s.drawWorld(g, screen)
 
-	// 分数显示在顶部中央，血条（以及头盔）在左上角。
+	// 分数显示在顶部中央，关卡在分数下方，血条（以及头盔）在左上角。
 	drawTextCentered(screen, strconv.Itoa(s.pipes.Score()), g.fontLarge, 12, color.White)
+	drawTextCentered(screen, s.level.Name(), g.fontSmall, 50, color.White)
 	s.drawHearts(g, screen)
 	s.drawShield(g, screen)
 
@@ -121,15 +148,22 @@ func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 			it.Draw(screen, itemImage(g.assets, it.Kind))
 		}
 	}
+	// 地面画在管子之后，盖住伸进地面的那一段；角色再画在地面之上。
+	s.ground.Draw(screen, s.groundImage(g))
 	s.player.Draw(screen, s.playerImage(g), s.playerAlpha())
 }
 
-// playerImage 返回当前姿态对应的贴图。
-// 刚起跳的短时间内显示专属跳跃姿态，之后切回按竖直速度选择的飞行帧。
-func (s *playScene) playerImage(g *Game) *ebiten.Image {
-	if s.player.JumpPose() {
-		return g.assets.PlayerJump
+// groundImage 返回当前关卡对应的地面贴图。
+func (s *playScene) groundImage(g *Game) *ebiten.Image {
+	if s.ground.Kind() == GroundLava {
+		return g.assets.GroundLava
 	}
+	return g.assets.GroundNormal
+}
+
+// playerImage 返回当前飞行姿态对应的贴图。
+// 帧序列从挺身到俯冲，由竖直速度决定，所以动作始终和运动同步。
+func (s *playScene) playerImage(g *Game) *ebiten.Image {
 	frames := g.assets.PlayerFrames
 	return frames[s.player.Frame(len(frames))]
 }
@@ -179,10 +213,12 @@ func (s *playScene) drawShield(g *Game, screen *ebiten.Image) {
 func (s *playScene) drawDebug(screen *ebiten.Image) {
 	pipeColor := color.RGBA{R: 0xff, A: 0xff}
 	playerColor := color.RGBA{G: 0xff, A: 0xff}
+	groundColor := color.RGBA{R: 0xff, G: 0xc0, A: 0xff}
 
 	for _, p := range s.pipes.Pipes() {
 		strokeRect(screen, p.TopRect(), pipeColor)
 		strokeRect(screen, p.BottomRect(), pipeColor)
 	}
 	strokeRect(screen, s.player.Rect(), playerColor)
+	strokeRect(screen, Rect{X: 0, Y: GroundTop, W: ScreenWidth, H: GroundHeight}, groundColor)
 }

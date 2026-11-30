@@ -53,17 +53,23 @@ func hitTestGameOver(x, y float64) (gameOverOption, bool) {
 	return 0, false
 }
 
-// gameOverScene 是游戏结束画面。
-// 它保留了对失败那一刻 playScene 的引用，用来把游戏世界「定格」在背景上，
-// 让玩家看清楚自己是撞上了哪根管子。
+// gameOverScene 是游戏结束画面（失败或通关）。
+// 它保留了对结束那一刻 playScene 的引用，用来把游戏世界「定格」在背景上，
+// 让玩家看清楚最后的画面。
 type gameOverScene struct {
 	prev     *playScene
 	ticks    int
 	selected gameOverOption
+	cleared  bool // true 表示通关，false 表示失败
 }
 
 func newGameOverScene(prev *playScene) *gameOverScene {
 	return &gameOverScene{prev: prev, selected: gameOverRestart}
+}
+
+// newClearScene 创建通关画面：复用失败画面的菜单，只把标题和提示换成通关文案。
+func newClearScene(prev *playScene) *gameOverScene {
+	return &gameOverScene{prev: prev, selected: gameOverRestart, cleared: true}
 }
 
 // confirm 返回本 tick 是否确认了某个选项，以及确认的是哪一个：
@@ -110,7 +116,16 @@ func (s *gameOverScene) Draw(g *Game, screen *ebiten.Image) {
 
 	score := s.prev.pipes.Score()
 
-	drawTextCentered(screen, "GAME OVER", g.fontLarge, 80, color.White)
+	title := "GAME OVER"
+	var titleColor color.Color = color.White
+	if s.cleared {
+		title = "GAME CLEAR"
+		titleColor = color.RGBA{R: 0xff, G: 0xd7, A: 0xff}
+	}
+	drawTextCentered(screen, title, g.fontLarge, 80, titleColor)
+	if s.cleared {
+		drawTextCentered(screen, "ALL LEVELS COMPLETE", g.fontSmall, 116, color.White)
+	}
 	drawTextCentered(screen, "SCORE "+strconv.Itoa(score), g.fontSmall, 140, color.White)
 	drawTextCentered(screen, "BEST "+strconv.Itoa(g.best), g.fontSmall, 170, color.White)
 

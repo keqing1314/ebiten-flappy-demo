@@ -229,37 +229,94 @@ func TestPlaySceneCeilingHurtsAndClamps(t *testing.T) {
 	}
 }
 
-func TestPlaySceneFloorDrainsHeartsThenGameOver(t *testing.T) {
+func TestPlaySceneNormalGroundIsSafe(t *testing.T) {
 	s := newTestPlayScene(3)
 	g := newTestGame()
 
-	for i := 0; i < 600 && s.health.Hearts() == 3; i++ {
-		if err := s.Update(g); err != nil {
-			t.Fatal(err)
-		}
-		if s.player.Rect().Bottom() > ScreenHeight {
-			t.Fatalf("角色不应跑出屏幕底部, y = %v", s.player.Y)
-		}
-	}
-	if got := s.health.Hearts(); got != 2 {
-		t.Fatalf("掉到地板后剩余 %d 颗心, 期望 2", got)
-	}
-
-	// 一直不操作，角色会一直贴着地板，但无敌时间保证每 60 tick 才扣一次血。
+	// 不操作时角色会一路掉到地面上。普通地面不扣血，只会把角色托住。
 	for i := 0; i < 600; i++ {
-		if _, over := g.scene.(*gameOverScene); over {
-			break
-		}
 		if err := s.Update(g); err != nil {
 			t.Fatal(err)
+		}
+		if bottom := s.player.Rect().Bottom(); bottom > GroundTop+1e-9 {
+			t.Fatalf("角色不应陷进地面, bottom = %v, 地面顶部 %v", bottom, GroundTop)
+		}
+	}
+	if got := s.health.Hearts(); got != 3 {
+		t.Fatalf("普通地面不应扣血, 剩余 %d 颗心", got)
+	}
+	if got := s.player.Rect().Bottom(); math.Abs(got-GroundTop) > 1e-9 {
+		t.Fatalf("角色应当站在地面上, bottom = %v, 期望 %v", got, GroundTop)
+	}
+}
+
+func TestPlaySceneLavaGroundDrainsHeartsThenGameOver(t *testing.T) {
+	s := newTestPlayScene(3)
+	s.pipes.score = LevelTwoScore // 进入第二关，地面变成熔岩
+	g := newTestGame()
+
+	// 一直站在熔岩地面上，无敌时间保证每 InvulnTicks 才扣一次血，最终耗尽。
+	for i := 0; i < 600 && !s.health.Dead(); i++ {
+		if err := s.Update(g); err != nil {
+			t.Fatal(err)
+		}
+		if bottom := s.player.Rect().Bottom(); bottom > GroundTop+1e-9 {
+			t.Fatalf("角色不应陷进地面, bottom = %v", bottom)
 		}
 	}
 
 	if !s.health.Dead() {
-		t.Fatal("血量应当已经耗尽")
+		t.Fatal("一直站在熔岩上血量应当耗尽")
 	}
 	if _, ok := g.scene.(*gameOverScene); !ok {
 		t.Fatalf("血量耗尽后应当切换到结束画面, 实际场景类型 %T", g.scene)
+	}
+}
+
+func TestPlaySceneClearsAtClearScore(t *testing.T) {
+	s := newTestPlayScene(1)
+	s.pipes.score = ClearScore - 1
+	// 放一根已经在角色身后、尚未计分的管子：本 tick 记 1 分，正好达到通关分数。
+	s.pipes.pipes = []*Pipe{{X: 0, GapY: 100}}
+	g := newTestGame()
+
+	if err := s.Update(g); err != nil {
+		t.Fatal(err)
+	}
+
+	scene, ok := g.scene.(*gameOverScene)
+	if !ok {
+		t.Fatalf("达到通关分数后应当进入通关画面, 实际场景类型 %T", g.scene)
+	}
+	if !scene.cleared {
+		t.Fatal("通关画面的 cleared 标记应当为 true")
+	}
+	if got := s.pipes.Score(); got != ClearScore {
+		t.Fatalf("通关时分数 %d, 期望 %d", got, ClearScore)
+	}
+}
+
+func TestLevelAtScore(t *testing.T) {
+	tests := []struct {
+		score int
+		want  Level
+	}{
+		{0, LevelOne},
+		{LevelTwoScore - 1, LevelOne},
+		{LevelTwoScore, LevelTwo},
+		{ClearScore - 1, LevelTwo},
+	}
+	for _, tt := range tests {
+		if got := LevelAt(tt.score); got != tt.want {
+			t.Errorf("LevelAt(%d) = %v, 期望 %v", tt.score, got, tt.want)
+		}
+	}
+
+	if LevelOne.GroundKind() != GroundNormal {
+		t.Fatal("第一关应当使用普通地面")
+	}
+	if LevelTwo.GroundKind() != GroundLava {
+		t.Fatal("第二关应当使用熔岩地面")
 	}
 }
 
@@ -355,9 +412,9 @@ func TestPlayerFrameFollowsVelocity(t *testing.T) {
 		t.Fatalf("起跳时应显示第 0 帧, 实际 %d", got)
 	}
 
-	// 匀速悬停（VelY 为 0）时落在中间帧。
+	// 匀速悬停（VelY 为 0）还没到俯冲程度，两帧动画下仍显示第 0 帧。
 	p = NewPlayer(77, 75)
-	if got, want := p.Frame(frames), 1; got != want {
+	if got, want := p.Frame(frames), 0; got != want {
 		t.Fatalf("悬停时应显示第 %d 帧, 实际 %d", want, got)
 	}
 
@@ -382,39 +439,6 @@ func TestPlayerFrameFollowsVelocity(t *testing.T) {
 		if got := p.Frame(n); got != 0 {
 			t.Fatalf("%d 帧动画应返回 0, 实际 %d", n, got)
 		}
-	}
-}
-
-func TestPlayerJumpPoseExpires(t *testing.T) {
-	p := NewPlayer(77, 75)
-	if p.JumpPose() {
-		t.Fatal("初始状态不应该显示跳跃姿态")
-	}
-
-	p.Jump()
-	if !p.JumpPose() {
-		t.Fatal("起跳后应该显示跳跃姿态")
-	}
-
-	// 姿态持续 JumpPoseTicks 个 tick，最后一个 tick 仍然可见。
-	for i := 0; i < JumpPoseTicks-1; i++ {
-		p.Update()
-	}
-	if !p.JumpPose() {
-		t.Fatal("跳跃姿态不应该提前结束")
-	}
-	p.Update()
-	if p.JumpPose() {
-		t.Fatal("跳跃姿态应该在 JumpPoseTicks 个 tick 后结束")
-	}
-
-	// 再次起跳会重新开始计时。
-	p.Jump()
-	for i := 0; i < JumpPoseTicks-1; i++ {
-		p.Update()
-	}
-	if !p.JumpPose() {
-		t.Fatal("再次起跳后跳跃姿态应该重新计时")
 	}
 }
 

@@ -30,9 +30,16 @@ const (
 	// MaxFallSpeed 是下落速度上限。没有它的话，速度太快时一帧位移可能超过障碍物宽度，
 	// 出现「穿模」（直接从管子里穿过去）。
 	MaxFallSpeed = 9.0
-	// JumpPoseTicks 是起跳后显示专属跳跃姿态的时长（单位：tick）。
-	// 时间一到就切回按竖直速度选择的飞行帧。
-	JumpPoseTicks = 12
+
+	// GroundHeight 是地面高度（像素），地面贴图 80x40，绘制时横向平铺。
+	GroundHeight = 40.0
+	// GroundTop 是地面上边缘的 y 坐标，也是角色的站立高度。
+	GroundTop = ScreenHeight - GroundHeight
+
+	// 第一关（分数 < LevelTwoScore）是普通地面，第二关换成熔岩地面；
+	// 达到 ClearScore 分即通关。
+	LevelTwoScore = 100
+	ClearScore    = 250
 
 	// PlayerX 是角色固定的水平位置（左边缘）。角色只做上下运动，横向不移动。
 	PlayerX = 120.0
@@ -67,11 +74,11 @@ const (
 	MaxGapDelta = 80.0
 )
 
-// 空隙中心的取值范围。空隙的上下边缘必须留在屏幕内（再留出 margin），
-// 因此中心点的活动范围是 [上半段, 下半段]。
+// 空隙中心的取值范围。空隙的上边缘必须留在屏幕内，下边缘必须留在地面之上
+// （再留出 margin），因此中心点的活动范围是 [上半段, 下半段]。
 const (
 	minGapCenter = PipeGapHeight/2 + PipeGapMargin
-	maxGapCenter = ScreenHeight - PipeGapHeight/2 - PipeGapMargin
+	maxGapCenter = ScreenHeight - GroundHeight - PipeGapHeight/2 - PipeGapMargin
 )
 
 // 血量与 HUD。

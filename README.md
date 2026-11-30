@@ -30,7 +30,7 @@ go build -o ebiten-flappy-demo.exe .
 | 切换难度（标题画面） | `←` / `→` 或 `A` / `D`，也可以直接点难度按钮开始 |
 | 切换窗口 / 全屏 | `F` 或 `F11`，也可以点击标题画面的 `WINDOWED` / `FULLSCREEN` 按钮 |
 | 显示调试信息（FPS/TPS、碰撞盒） | `F1` |
-| 返回主界面 / 退出游戏 | 暂停菜单里选择 `MAIN MENU` / `QUIT`；失败画面选择 `RESTART` / `QUIT` |
+| 返回主界面 / 退出游戏 | 暂停菜单里选择 `MAIN MENU` / `QUIT`；失败/通关画面选择 `RESTART` / `QUIT` |
 
 > 界面文字使用英文：内置的像素字体 PressStart2P 只包含 ASCII 字形。
 > 想显示中文，需要在 `internal/assets` 里换成支持中文的字体（例如 M+ 或思源黑体）。
@@ -43,14 +43,31 @@ go build -o ebiten-flappy-demo.exe .
 | --- | --- |
 | 管子 | 扣 1 颗心，播放受伤音效 |
 | 天花板 | 扣 1 颗心，角色被贴回屏幕内 |
-| 地板 | 扣 1 颗心，角色被贴回屏幕内 |
+| 普通地面 | 不扣血，角色被托在地面上 |
+| 熔岩地面 | 扣 1 颗心，角色被托在地面上 |
 
 - 每次受伤后有 60 tick（1 秒）的**无敌时间**，期间角色半透明闪烁，再次碰撞不会扣血。
-  没有它的话，角色贴住管子/地板的那几十个 tick 会被连续判定为碰撞，一次失误就掉光所有心。
+  没有它的话，角色贴住管子/地面的那几十个 tick 会被连续判定为碰撞，一次失误就掉光所有心。
 - 有头盔护盾时，碰撞优先消耗护盾，不扣心血（见下面的「道具」）。
 - 血量扣到 0 才算失败：此时播放死亡音效并进入结束画面（最后一击只播死亡音效，不叠受伤音效），
   由玩家选择 `RESTART`（重新开始）或 `QUIT`（退出游戏）。
 - 血量、护盾、无敌时间的逻辑集中在 `internal/game/health.go`，与绘制、音效完全解耦，可以直接写单元测试。
+
+## 关卡与地面
+
+屏幕底部始终铺满一条连续滚动的地面（`ground.go`）：贴图 80x40，由
+`tools/gen_ground.py` 程序化生成，横向平铺时没有接缝，也不会出现缺口。关卡由分数决定：
+
+| 分数 | 关卡 | 地面 | 接触效果 |
+| --- | --- | --- | --- |
+| 0 ~ 99 | LEVEL 1 | 普通地面 | 不扣血，可以站在上面 |
+| 100 ~ 249 | LEVEL 2 | 熔岩地面 | 扣 1 颗心（受无敌时间限制） |
+| 250 | 通关 | — | 进入 `GAME CLEAR` 画面 |
+
+- 地面是实心的：角色掉到地面顶部会被托住，竖直速度清零，不会陷到画面底部。
+- 换关时地面类型整体切换，但滚动偏移保持不变，地面始终连续覆盖整个画面宽度。
+- 当前关卡显示在分数正下方；达到 250 分时立刻进入通关画面，复用结束画面的菜单。
+- 管子的空隙范围已经扣除了地面高度，保证空隙下边缘始终留在地面之上。
 
 ## 道具
 
@@ -80,10 +97,12 @@ go build -o ebiten-flappy-demo.exe .
 ebiten-flappy-demo/
 ├── main.go                      程序入口：窗口设置 + 启动游戏循环
 ├── go.mod / go.sum
+├── tools/
+│   └── gen_ground.py            程序化生成普通/熔岩地面贴图（需要 Pillow）
 └── internal/
     ├── assets/
     │   ├── assets.go            go:embed 加载贴图与字体
-    │   ├── images/              sky / wall / feibi_fly0~3 / feibi_jump / heart 与四个道具图标（嵌入二进制）
+    │   ├── images/              sky / wall / ground_normal / ground_lava / feibi_fly0~1 / heart 与四个道具图标（嵌入二进制）
     │   └── source/              原始高清素材（不嵌入二进制）
     ├── game/
     │   ├── game.go              Game：实现 ebiten.Game（Update / Draw / Layout）
@@ -93,6 +112,8 @@ ebiten-flappy-demo/
     │   ├── scene_pause.go       暂停菜单（返回主界面 / 退出游戏）
     │   ├── scene_gameover.go    结束画面（重新开始 / 退出游戏）
     │   ├── player.go            主角：重力 + 跳跃的速度积分
+    │   ├── ground.go            地面：横向无缝平铺 + 连续滚动
+    │   ├── level.go             关卡划分与每关的地面类型
     │   ├── difficulty.go        难度模式与卷动速度曲线
     │   ├── display.go           显示模式（窗口 / 全屏）
     │   ├── health.go            血量、护盾与受伤后的无敌时间
@@ -140,14 +161,10 @@ ebiten-flappy-demo/
 
 **角色动画**
 主角的飞行姿态不是按时间播放的循环动画，而是由竖直速度直接选帧：`Player.Frame` 把
-`VelY ∈ [JumpVelocity, MaxFallSpeed]` 映射到 4 帧中的一帧——起跳瞬间是最「挺身」的第 0 帧，
-全速下落时是略微俯冲的第 3 帧。动作和运动完全同步，也不会出现「站着不动还在挥手」的违和感。
-4 张帧图由 `source/feibi_flyN.png` 统一缩放到 77x75，画布对齐，切换时角色不会跳位。
+`VelY ∈ [JumpVelocity, MaxFallSpeed]` 映射到 2 帧中的一帧——起跳和上升时是最「挺身」的第 0 帧，
+明显下落时是略微俯冲的第 1 帧。动作和运动完全同步，也不会出现「站着不动还在挥手」的违和感。
+2 张帧图由 `source/feibi_flyN.png` 统一缩放到 77x75，画布对齐，切换时角色不会跳位。
 新增帧只需把图片按顺序放进 `images/`，并把 `assets.PlayerFrameCount` 改成新数量。
-
-起跳时还会短暂显示专属的跳跃姿态 `images/feibi_jump.png`（`JumpPoseTicks` 个 tick，约 0.2 秒），
-之后再切回按速度选帧的飞行循环。跳跃贴图比飞行帧更高，绘制时以碰撞盒的底部中心对齐，
-所以姿态切换时双脚不会上下跳位；连续起跳会刷新计时，一直保持跳跃姿态。
 
 **难度曲线**
 标题画面可以选择难度，两种模式只有卷动速度曲线不同。`difficulty.go` 的 `SpeedAt` 让速度随存活时间按对数增长：
@@ -182,9 +199,11 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 
 **资源打包**
 `assets.go` 用 `//go:embed images/*.png` 把图片编译进二进制。
-主角的 4 张姿态帧 `images/feibi_fly0.png` ~ `feibi_fly3.png` 是把 `source/feibi_flyN.png`
-统一缩放到 77x75 后的运行时版本；跳跃姿态 `images/feibi_jump.png` 同样由 `source/feibi_jump.png`
-去掉白色背景和水印后缩放得到，并按角色大小对齐到碰撞盒底部中心。
+主角的 2 张姿态帧 `images/feibi_fly0.png` ~ `feibi_fly1.png` 是把 `source/feibi_flyN.png`
+统一缩放到 77x75 后的运行时版本；两张地面贴图 `images/ground_normal.png` / `ground_lava.png`
+由 `tools/gen_ground.py` 直接生成（80x40，无需任何外部素材）。修改脚本里的配色后运行
+`py -3 tools/gen_ground.py` 即可重新生成（需要 Pillow）。
+`source/ground_normal_alt.png` / `ground_lava_alt.png` 是备用纹理（当前未使用）。
 `source/` 子目录不参与 embed，避免把高清原图打进二进制。
 
 **音效**
@@ -205,6 +224,9 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 | `Gravity` | 重力加速度（像素/tick²） | 0.4 |
 | `JumpVelocity` | 每次拍翅膀的初速度 | -6.5 |
 | `MaxFallSpeed` | 下落速度上限 | 9.0 |
+| `GroundHeight` | 地面高度（像素） | 40 |
+| `LevelTwoScore` | 进入第二关（熔岩地面）的分数 | 100 |
+| `ClearScore` | 通关分数 | 250 |
 | `ScrollSpeed` | 开局卷动速度（像素/tick） | 2.2 |
 | `ScrollSpeedMax` | 卷动速度上限（存活再久也不会超过） | 4.0 |
 | `ScrollSpeedRampTicks` | 提速的时间尺度（tick），越大前期提速越慢 | 1200 |
@@ -234,7 +256,8 @@ go test ./...
 
 覆盖的是不依赖窗口/GPU 的纯逻辑：矩形碰撞、跳跃与重力、管子生成节奏、计分与回收、
 相邻管子高度差限制，血量机制（无敌时间内不重复扣血、血量耗尽才判负、
-撞天花板/地板会扣血并把角色贴回屏幕内），道具（护盾吸收碰撞、回血封顶、缩小下限、
+撞天花板会扣血并把角色贴回屏幕内），地面与关卡（普通地面安全站立、熔岩地面持续扣血、
+分数边界与 250 分通关），道具（护盾吸收碰撞、回血封顶、缩小下限、
 出现条件与拾取），随存活时间提升的卷动速度（对数增长、增速逐渐放缓、始终不超过上限），
 难度曲线（两种模式同起点、困难提速 3 倍且上限为普通的 1.5 倍），
 标题画面的按钮布局与显示模式选择，以及暂停/失败菜单的按钮布局、选项切换与确认。
