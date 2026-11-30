@@ -91,7 +91,8 @@ func (s *playScene) Update(g *Game) error {
 		s.player.Y = GroundTop - body.H
 		s.player.VelY = 0
 		body = s.player.Rect()
-		if s.ground.Kind() == GroundLava {
+		// 只有角色脚下的地面已经是熔岩时才会受伤。
+		if s.ground.KindAt(body.X+body.W/2) == GroundLava {
 			hurt = true
 		}
 	}
@@ -149,16 +150,8 @@ func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 		}
 	}
 	// 地面画在管子之后，盖住伸进地面的那一段；角色再画在地面之上。
-	s.ground.Draw(screen, s.groundImage(g))
+	s.ground.Draw(screen, g.assets.GroundNormal, g.assets.GroundLava)
 	s.player.Draw(screen, s.playerImage(g), s.playerAlpha())
-}
-
-// groundImage 返回当前关卡对应的地面贴图。
-func (s *playScene) groundImage(g *Game) *ebiten.Image {
-	if s.ground.Kind() == GroundLava {
-		return g.assets.GroundLava
-	}
-	return g.assets.GroundNormal
 }
 
 // playerImage 返回当前飞行姿态对应的贴图。

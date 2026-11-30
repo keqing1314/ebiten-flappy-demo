@@ -296,6 +296,58 @@ func TestPlaySceneClearsAtClearScore(t *testing.T) {
 	}
 }
 
+func TestGroundLavaTransitionScrollsIn(t *testing.T) {
+	var g Ground
+	if got := g.KindAt(PlayerX); got != GroundNormal {
+		t.Fatalf("初始地面应为普通地面, 实际 %v", got)
+	}
+
+	g.SetKind(GroundLava)
+	if got := g.KindAt(ScreenWidth - 1); got != GroundNormal {
+		t.Fatal("刚进入熔岩关时，屏幕内还不应该有熔岩")
+	}
+	if got := g.KindAt(ScreenWidth); got != GroundLava {
+		t.Fatal("熔岩区域应当从屏幕右边缘开始出现")
+	}
+
+	// 边界和地面同速向左滚动。
+	g.Update(ScrollSpeed)
+	if got := g.KindAt(ScreenWidth - ScrollSpeed); got != GroundLava {
+		t.Fatal("熔岩边界应当随地面向左移动")
+	}
+	if got := g.KindAt(ScreenWidth - ScrollSpeed - 0.1); got != GroundNormal {
+		t.Fatal("边界左侧仍然应当是普通地面")
+	}
+
+	// 继续滚动，熔岩最终铺满整个屏幕。
+	for i := 0; i < 400; i++ {
+		g.Update(ScrollSpeed)
+	}
+	if got := g.KindAt(0); got != GroundLava {
+		t.Fatal("熔岩边界越过屏幕左侧后应当铺满全屏")
+	}
+}
+
+func TestPlaySceneLavaTransitionStartsAhead(t *testing.T) {
+	s := newTestPlayScene(3)
+	s.pipes.score = LevelTwoScore
+	if err := s.Update(newTestGame()); err != nil {
+		t.Fatal(err)
+	}
+
+	// 刚进入第二关时熔岩还在屏幕右侧，角色脚下仍是普通地面，不会立刻受伤。
+	body := s.player.Rect()
+	if got := s.ground.KindAt(body.X + body.W/2); got != GroundNormal {
+		t.Fatalf("刚进入第二关时角色脚下应为普通地面, 实际 %v", got)
+	}
+	if got := s.ground.KindAt(ScreenWidth - 1); got != GroundLava {
+		t.Fatal("屏幕右边缘应当已经能看到熔岩")
+	}
+	if got := s.ground.KindAt(ScreenWidth - 20); got != GroundNormal {
+		t.Fatal("熔岩区域还不应该深入屏幕")
+	}
+}
+
 func TestLevelAtScore(t *testing.T) {
 	tests := []struct {
 		score int

@@ -38,23 +38,23 @@ const (
 
 	// 第一关（分数 < LevelTwoScore）是普通地面，第二关换成熔岩地面；
 	// 达到 ClearScore 分即通关。
-	LevelTwoScore = 100
-	ClearScore    = 250
+	LevelTwoScore = 50
+	ClearScore    = 120
 
 	// PlayerX 是角色固定的水平位置（左边缘）。角色只做上下运动，横向不移动。
 	PlayerX = 120.0
 
 	// ScrollSpeed 是开局时的卷动速度，单位：像素/tick。
 	// 存活时间越长速度越快，曲线见 ScrollSpeedAt。
-	ScrollSpeed = 2.2
+	ScrollSpeed = 3.0
 	// ScrollSpeedMax 是卷动速度上限：再快玩家就来不及反应了，
-	// 所以对数曲线最终会停在这个值上（约为开局的 1.8 倍）。
-	ScrollSpeedMax = 4.0
+	// 所以对数曲线最终会停在这个值上（约为开局的 1.7 倍）。
+	ScrollSpeedMax = 5.0
 	// ScrollSpeedRampTicks 决定提速的快慢：存活到这么多 tick 时，
 	// 对数项 ln(1+ticks/ScrollSpeedRampTicks) 正好等于 ln 2。数值越大，前期提速越慢。
-	ScrollSpeedRampTicks = 1200.0
+	ScrollSpeedRampTicks = 900.0
 	// ScrollSpeedGain 是对数曲线的系数，决定速度总共能抬升多少。
-	ScrollSpeedGain = 0.8
+	ScrollSpeedGain = 1.0
 
 	// 困难模式的卷动速度：提速倍数是普通模式的 HardSpeedGainScale 倍，
 	// 速度上限是普通上限的 HardSpeedMaxScale 倍。
@@ -120,9 +120,9 @@ const (
 	ItemHelmetCharges = 3
 	MaxShield         = 3
 
-	// ItemShrinkScale 把角色缩小到原尺寸的 1/3。
+	// ItemShrinkScale 把角色缩小到原尺寸的 2/3（即缩小 1.5 倍）。
 	// PlayerMinScale 是缩小的下限：再小就几乎撞不到东西了，道具会变成无敌。
-	ItemShrinkScale = 1.0 / 3.0
+	ItemShrinkScale = 1.0 / 1.5
 	PlayerMinScale  = ItemShrinkScale
 	// ItemShrinkTicks 是缩小效果的持续时间（5 秒），到期后角色自动恢复原尺寸。
 	ItemShrinkTicks = 5 * TPS
@@ -133,5 +133,5 @@ const (
 	ScrollSpeedFloor = 1.8
 	// ItemSlowMinSpeed 是减速道具出现所需的最低卷动速度：
 	// 速度还不够快时刷出减速道具没有意义，所以只在速度达标后才可能出现。
-	ItemSlowMinSpeed = 3.0
+	ItemSlowMinSpeed = 3.5
 )
