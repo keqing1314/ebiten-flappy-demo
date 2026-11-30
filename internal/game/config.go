@@ -43,7 +43,7 @@ const (
 
 	// 第一关（分数 < LevelTwoScore）是普通地面，第二关换成熔岩地面；
 	// 达到 ClearScore 分即通关。
-	LevelTwoScore = 50
+	LevelTwoScore = 5
 	ClearScore    = 120
 
 	// PlayerX 是角色固定的水平位置（左边缘）。角色只做上下运动，横向不移动。

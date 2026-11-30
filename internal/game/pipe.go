@@ -54,39 +54,40 @@ func (p *Pipe) Draw(dst, wall *ebiten.Image) {
 
 // DrawCave 绘制熔岩洞里的石钟乳和石笋。
 //
-// 上半截从洞顶垂下，贴图底端的尖端对齐空隙上边缘；
-// 下半截从地面立起，同一张贴图垂直翻转，让尖端朝上对齐空隙下边缘。
-// 贴图会按空隙高度纵向拉伸，所以不管空隙位置在哪，石钟乳都正好从洞顶垂到空隙处。
+// 两段都用同一张石钟乳贴图：上半截从洞顶垂下，尖端落在空隙上边缘；
+// 下半截垂直翻转后从熔岩里立起，尖端朝上对齐空隙下边缘。
+// 贴图会纵向拉伸到刚好铺满「洞顶/熔岩面 → 空隙边缘」的整段距离，
+// 所以空隙多高都不会在洞顶处露出缝隙。
 func (p *Pipe) DrawCave(dst, spike *ebiten.Image) {
 	if p.GapY > 0 {
-		drawSpike(dst, spike, p.X, 0, p.GapY, false)
+		drawCaveSpike(dst, spike, p.X, 0, p.GapY, false)
 	}
 
 	bottomY := p.GapY + PipeGapHeight
 	if h := ScreenHeight - bottomY; h > 0 {
-		drawSpike(dst, spike, p.X, bottomY, h, true)
+		drawCaveSpike(dst, spike, p.X, bottomY, h, true)
 	}
 }
 
-// drawSpike 把石钟乳贴图纵向拉伸到 h，并水平居中在 PipeWidth 的碰撞盒上。
-// flip 为 true 时垂直翻转，用来画从地面向上生长的石笋。
-func drawSpike(dst, img *ebiten.Image, x, y, h float64, flip bool) {
-	b := img.Bounds()
+// drawCaveSpike 在 (x, y) 开始、长度为 h 的区间里画一根石钟乳（flip 时是石笋）。
+// 水平方向以 PipeWidth 的碰撞盒为中心，贴图比碰撞盒宽的部分会自然外扩，看起来更立体。
+func drawCaveSpike(dst, spike *ebiten.Image, x, y, h float64, flip bool) {
+	b := spike.Bounds()
 	if h <= 0 || b.Dy() <= 0 {
 		return
 	}
 
+	left := x + (PipeWidth-float64(b.Dx()))/2
 	scaleY := h / float64(b.Dy())
 	op := &ebiten.DrawImageOptions{}
 	if flip {
-		// 垂直翻转后，贴图的底端（尖端）会落在 y 处，顶端（基座）落在 y+h 处。
 		op.GeoM.Scale(1, -scaleY)
-		op.GeoM.Translate(x+(PipeWidth-float64(b.Dx()))/2, y+h)
+		op.GeoM.Translate(left, y+h)
 	} else {
 		op.GeoM.Scale(1, scaleY)
-		op.GeoM.Translate(x+(PipeWidth-float64(b.Dx()))/2, y)
+		op.GeoM.Translate(left, y)
 	}
-	dst.DrawImage(img, op)
+	dst.DrawImage(spike, op)
 }
 
 // itemPicker 决定一根新管子是否携带道具，speed 是生成时的卷动速度。
@@ -109,6 +110,11 @@ type PipeField struct {
 
 	// spawnItem 决定新管子要不要带道具；为 nil 时不生成道具（单元测试里通常为 nil）。
 	spawnItem itemPicker
+
+	// spawnPaused 为 true 时暂停生成新的障碍物。
+	// 进入熔岩洞的过渡期会打开它，让洞口区域保持干净。
+	// 用「暂停」而不是「允许」做字段，零值的 PipeField 依然会正常生成。
+	spawnPaused bool
 }
 
 // NewPipeField 创建一片管子区域，并立刻生成第一根。
@@ -125,6 +131,26 @@ func NewPipeField(seed uint64, difficulty Difficulty) *PipeField {
 	}
 	f.spawn()
 	return f
+}
+
+// SetSpawning 开启或关闭新的障碍物生成。
+// 关闭期间生成计时冻结，重新开启后的下一 tick 会立刻生成一根，
+// 因此「暂停 → 恢复」不会额外多出一段空档。
+func (f *PipeField) SetSpawning(on bool) {
+	f.spawnPaused = !on
+}
+
+// TrimFrom 移除左边缘已经到达 minX 及其右侧的所有障碍物（连同挂在上面的道具）。
+// 进入熔岩洞的过渡期用它清空洞口区域，让玩家先看清洞口，再开始新的挑战。
+func (f *PipeField) TrimFrom(minX float64) {
+	alive := f.pipes[:0]
+	for _, p := range f.pipes {
+		if p.X >= minX {
+			continue
+		}
+		alive = append(alive, p)
+	}
+	f.pipes = alive
 }
 
 // Score 返回当前得分（成功穿过的管子数量）。
@@ -188,8 +214,13 @@ func (f *PipeField) Update(playerX float64) {
 	// 到时间就生成下一根。
 	f.timer--
 	if f.timer <= 0 {
-		f.spawn()
-		f.timer = PipeInterval
+		if f.spawnPaused {
+			// 暂停期间把计时停在「马上就该生成」的位置，恢复后立刻补上一根。
+			f.timer = 1
+		} else {
+			f.spawn()
+			f.timer = PipeInterval
+		}
 	}
 }
 

@@ -348,6 +348,63 @@ func TestPlaySceneLavaTransitionStartsAhead(t *testing.T) {
 	}
 }
 
+func TestPipeFieldSpawnPause(t *testing.T) {
+	f := NewPipeField(1, DifficultyNormal)
+	f.pipes = nil
+
+	f.SetSpawning(false)
+	for i := 0; i < PipeInterval*3; i++ {
+		f.Update(PlayerX)
+	}
+	if got := len(f.Pipes()); got != 0 {
+		t.Fatalf("暂停生成期间不应出现新的障碍物, 实际 %d 根", got)
+	}
+
+	f.SetSpawning(true)
+	f.Update(PlayerX)
+	if got := len(f.Pipes()); got != 1 {
+		t.Fatalf("恢复生成后应当立刻补上一根, 实际 %d 根", got)
+	}
+}
+
+func TestPipeFieldTrimFrom(t *testing.T) {
+	f := NewPipeField(1, DifficultyNormal)
+	f.pipes = []*Pipe{{X: 100}, {X: 300}, {X: 500}}
+
+	f.TrimFrom(300)
+	pipes := f.Pipes()
+	if len(pipes) != 1 || pipes[0].X != 100 {
+		t.Fatalf("应当只保留左边界左侧的障碍物, 实际 %d 根", len(pipes))
+	}
+}
+
+func TestPlaySceneKeepsCaveMouthClear(t *testing.T) {
+	s := newTestPlayScene(3)
+	s.pipes.score = LevelTwoScore
+	// 过渡期刚开始时，正好有一根管子停在屏幕右边缘（也就是洞口位置）。
+	s.pipes.pipes = []*Pipe{{X: ScreenWidth, GapY: 100}}
+
+	if err := s.Update(newTestGame()); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(s.pipes.Pipes()); got != 0 {
+		t.Fatalf("洞口区域的障碍物应当被清掉, 实际还剩 %d 根", got)
+	}
+
+	// 过渡期内也不应该生成新的障碍物。
+	for i := 0; i < 400 && s.ground.Transitioning(); i++ {
+		if err := s.Update(newTestGame()); err != nil {
+			t.Fatal(err)
+		}
+		if got := len(s.pipes.Pipes()); got != 0 {
+			t.Fatalf("过渡期内不应生成障碍物, 实际 %d 根", got)
+		}
+	}
+	if s.ground.Transitioning() {
+		t.Fatal("过渡期应当已经结束")
+	}
+}
+
 func TestLevelAtScore(t *testing.T) {
 	tests := []struct {
 		score int

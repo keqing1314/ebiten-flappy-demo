@@ -68,10 +68,17 @@ go build -o ebiten-flappy-demo.exe .
 - 进入第二关时不会瞬间整块切换：熔岩区域从屏幕右侧出现，随地面同速向左滚动，
   角色真正走进熔岩区域后才开始扣血。交界处会放一段焦黑过渡带，而不是生硬的竖线；
   滚动偏移保持不变，地面始终连续覆盖整个画面宽度。
-- 天空会被熔岩洞背景从右向左逐渐遮住，洞口附近会压暗天空形成过渡；
-  洞顶、背景石钟乳和洞壁都是深色岩层，第二关不再出现天空。
-- 熔岩区域内的障碍物会换成从洞顶垂下的石钟乳和从地面升起的石笋，贴图按空隙高度纵向拉伸，
-  不是给管道简单换色；熔岩地表会散布跳动的小火苗。
+- 天空会被熔岩洞背景从右向左逐渐遮住：滑入时洞窟背景按横条拆开绘制，每条按正弦错开几像素，
+  形成起伏的岩石切口，配合一层压暗的阴影过渡，不会出现一条笔直的竖边；
+  完全进入溶洞后（边界移出屏幕左侧）整块贴图一次画出，洞口衔接的痕迹随之消失，
+  画面里不会残留任何接缝。洞顶、背景石钟乳和洞壁都是深色岩层，第二关不再出现天空。
+- 熔岩区域内的障碍物会换成从洞顶垂下的石钟乳和从地面升起的石笋，两者共用同一张石钟乳贴图：
+  上半截尖端朝下对齐空隙上边缘，下半截垂直翻转后尖端朝上，纵向拉伸到刚好铺满整段距离，
+  因此任何空隙高度都不会露出缝隙；石钟乳是浅灰色岩石并带熔岩暖色反光，
+  和深色洞顶有明显区分。熔岩地表会散布跳动的小火苗。
+- 洞口（过渡期）不放障碍物：熔岩边界还在画面里时，已经进入熔岩区域的管子会被清掉并暂停生成，
+  完全进入溶洞后下一 tick 立刻恢复，玩家能先看清洞口再面对石钟乳。
+- 第一关的天空有三层视差滚动的云朵，整体压在上方（低于分数和关卡文字），靠近地面的云飘得更快，营造纵深。
 - 熔岩入口前会出现一块写着 `LEVEL 2` 的路牌，和地面一起向左滚动，提前提示前方即将进入第二关。
 - 当前关卡显示在分数正下方；达到 120 分时立刻进入通关画面，复用结束画面的菜单。
 - 管子的空隙范围已经扣除了地面高度，保证空隙下边缘始终留在地面之上。
@@ -109,7 +116,7 @@ ebiten-flappy-demo/
 └── internal/
     ├── assets/
     │   ├── assets.go            go:embed 加载贴图与字体
-    │   ├── images/              sky / wall / ground_normal / ground_lava / cave_bg / stalactite / lava_edge / signpost / lava_flame0~2 / feibi_fly0~1 / heart 与四个道具图标（嵌入二进制）
+    │   ├── images/              sky / cloud0~1 / wall / ground_normal / ground_lava / cave_bg / stalactite_tip / lava_edge / signpost / lava_flame0~2 / feibi_fly0~1 / heart 与四个道具图标（嵌入二进制）
     │   └── source/              原始高清素材（不嵌入二进制）
     ├── game/
     │   ├── game.go              Game：实现 ebiten.Game（Update / Draw / Layout）
@@ -127,7 +134,7 @@ ebiten-flappy-demo/
     │   ├── item.go              道具系统（种类登记表 / 出现条件 / 拾取效果）
     │   ├── pipe.go              管子与管子管理器（生成 / 移动 / 计分 / 回收 / 携带道具）
     │   ├── input.go             统一的输入抽象（键盘 / 鼠标 / 触摸）
-    │   ├── draw.go              绘制工具（贴图、带阴影的文字、调试线框）
+    │   ├── draw.go              绘制工具（贴图、云层视差、带阴影的文字、调试线框）
     │   ├── rect.go              矩形与 AABB 碰撞
     │   ├── config.go            所有可调参数
     │   └── game_test.go         纯逻辑单元测试
@@ -208,8 +215,9 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 `assets.go` 用 `//go:embed images/*.png` 把图片编译进二进制。
 主角的 2 张姿态帧 `images/feibi_fly0.png` ~ `feibi_fly1.png` 是把 `source/feibi_flyN.png`
 统一缩放到 77x75 后的运行时版本；两张地面贴图 `images/ground_normal.png` / `ground_lava.png`、
-熔岩洞背景 `images/cave_bg.png`、石钟乳 `images/stalactite.png`、焦黑过渡带
-`images/lava_edge.png`、路牌 `images/signpost.png` 和 3 帧火苗 `images/lava_flame0~2.png`
+熔岩洞背景 `images/cave_bg.png`、石钟乳 `images/stalactite_tip.png`
+（石钟乳和石笋共用这一张）、焦黑过渡带 `images/lava_edge.png`、路牌 `images/signpost.png`、
+3 帧火苗 `images/lava_flame0~2.png` 和云朵 `images/cloud0~1.png`
 都由 `tools/gen_ground.py` 直接生成（无需任何外部素材）。
 修改脚本里的配色后运行 `py -3 tools/gen_ground.py` 即可重新生成（需要 Pillow）。
 `source/ground_normal_alt.png` / `ground_lava_alt.png` 是备用纹理（当前未使用）。

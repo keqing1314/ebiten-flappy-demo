@@ -2,6 +2,7 @@ package game
 
 import (
 	"image/color"
+	"math"
 
 	"github.com/hajimehoshi/ebiten/v2"
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
@@ -100,6 +101,28 @@ func drawOptionButton(dst *ebiten.Image, r Rect, label string, face *text.GoText
 	vector.FillRect(dst, float32(r.X), float32(r.Y), float32(r.W), float32(r.H), fill, false)
 	vector.StrokeRect(dst, float32(r.X), float32(r.Y), float32(r.W), float32(r.H), optionButtonBorder, border, false)
 	drawTextCenteredIn(dst, label, face, r, textColor)
+}
+
+// drawCloudLayer 按视差滚动绘制一层云。
+// spacing 是同一层云的间距，offset 取模后云朵会无缝循环，看起来一直在向左飘。
+// 相邻云朵的高度略微错开，避免排成一条直线。
+func drawCloudLayer(dst, img *ebiten.Image, scale, y, spacing, speed, worldOffset float64) {
+	if float64(img.Bounds().Dx())*scale <= 0 || spacing <= 0 {
+		return
+	}
+
+	const stagger = 6.0
+	shift := spacing - math.Mod(worldOffset*speed, spacing)
+	for i, x := 0, shift-spacing; x < ScreenWidth; x, i = x+spacing, i+1 {
+		dy := 0.0
+		if i%2 == 1 {
+			dy = stagger
+		}
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Scale(scale, scale)
+		op.GeoM.Translate(x, y+dy)
+		dst.DrawImage(img, op)
+	}
 }
 
 // strokeRect 用一个像素的线框描出矩形，仅在调试模式下用来显示碰撞盒。

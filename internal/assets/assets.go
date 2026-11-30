@@ -46,11 +46,14 @@ type Assets struct {
 	GroundLava   *ebiten.Image // 熔岩地面
 
 	// 熔岩洞的场景资源（同样由 tools/gen_ground.py 生成）。
-	Cave       *ebiten.Image   // 洞窟背景，640x360，带洞顶和背景石钟乳
-	Stalactite *ebiten.Image   // 石钟乳 / 石笋贴图，41x160，下半截垂直翻转使用
-	LavaEdge   *ebiten.Image   // 普通地面与熔岩地面的焦黑过渡带，24x40
-	Signpost   *ebiten.Image   // 指向第二关的路牌，84x58
-	LavaFlames []*ebiten.Image // 熔岩地表跳动的火苗动画帧
+	Cave          *ebiten.Image   // 洞窟背景，640x360，带洞顶和背景石钟乳
+	StalactiteTip *ebiten.Image   // 石钟乳贴图，41x120，下半截垂直翻转后当石笋用
+	LavaEdge      *ebiten.Image   // 普通地面与熔岩地面的焦黑过渡带，44x40
+	Signpost      *ebiten.Image   // 指向第二关的路牌，84x104
+	LavaFlames    []*ebiten.Image // 熔岩地表跳动的火苗动画帧
+
+	// Clouds 是天空的云朵贴图（两种尺寸），按视差滚动绘制。
+	Clouds []*ebiten.Image
 
 	// PlayerFrames 是主角的飞行姿态动画帧（77x75），从挺身到微微俯冲依次排列。
 	PlayerFrames []*ebiten.Image
@@ -91,14 +94,21 @@ func Load() (*Assets, error) {
 	if a.Cave, _, err = ebitenutil.NewImageFromFileSystem(dir, "cave_bg.png"); err != nil {
 		return nil, fmt.Errorf("加载 cave_bg.png 失败: %w", err)
 	}
-	if a.Stalactite, _, err = ebitenutil.NewImageFromFileSystem(dir, "stalactite.png"); err != nil {
-		return nil, fmt.Errorf("加载 stalactite.png 失败: %w", err)
+	if a.StalactiteTip, _, err = ebitenutil.NewImageFromFileSystem(dir, "stalactite_tip.png"); err != nil {
+		return nil, fmt.Errorf("加载 stalactite_tip.png 失败: %w", err)
 	}
 	if a.LavaEdge, _, err = ebitenutil.NewImageFromFileSystem(dir, "lava_edge.png"); err != nil {
 		return nil, fmt.Errorf("加载 lava_edge.png 失败: %w", err)
 	}
 	if a.Signpost, _, err = ebitenutil.NewImageFromFileSystem(dir, "signpost.png"); err != nil {
 		return nil, fmt.Errorf("加载 signpost.png 失败: %w", err)
+	}
+	for _, name := range []string{"cloud0.png", "cloud1.png"} {
+		img, _, err := ebitenutil.NewImageFromFileSystem(dir, name)
+		if err != nil {
+			return nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+		}
+		a.Clouds = append(a.Clouds, img)
 	}
 	a.LavaFlames = make([]*ebiten.Image, LavaFlameFrameCount)
 	for i := 0; i < LavaFlameFrameCount; i++ {

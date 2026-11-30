@@ -74,6 +74,15 @@ func (s *playScene) Update(g *Game) error {
 	s.ground.SetKind(s.level.GroundKind())
 	s.ground.Update(s.pipes.Speed())
 
+	// 洞口还露在画面里时（过渡期）保持干净：清掉已经进入熔岩区域的障碍物，
+	// 并暂停生成，等完全进入溶洞后再恢复，玩家先看清洞口再面对石钟乳。
+	if s.ground.Transitioning() {
+		s.pipes.TrimFrom(s.ground.LavaStart())
+		s.pipes.SetSpawning(false)
+	} else {
+		s.pipes.SetSpawning(true)
+	}
+
 	// 3. 拾取道具：道具浮在空隙中心，角色经过时自动拾取。
 	//    先处理拾取再判定碰撞，这样刚捡到的头盔能立刻挡住同一 tick 的碰撞，
 	//    缩小道具也会让本 tick 的碰撞盒立刻变小。
@@ -141,14 +150,32 @@ func (s *playScene) Draw(g *Game, screen *ebiten.Image) {
 
 // drawWorld 只绘制「游戏世界」本身（背景、管子、道具、角色），不画 HUD。
 // 游戏结束画面会复用它，把失败那一刻的画面定格在背景上。
+// cloudSpec 描述一层云的视差参数。
+type cloudSpec struct {
+	kind    int     // 用哪张云朵贴图
+	scale   float64 // 缩放比例
+	y       float64 // 云层顶部 y
+	spacing float64 // 同一层云的间距
+	speed   float64 // 相对世界卷动的比例，越小表示越远
+}
+
+// cloudSpecs 是天空里三层云：越靠上越远、飘得越慢。
+// 云层整体压在 HUD 下面（最上面一层从 y = 70 开始），不会挡住分数和关卡文字。
+var cloudSpecs = []cloudSpec{
+	{kind: 0, scale: 1, y: 70, spacing: 232, speed: 0.16},
+	{kind: 1, scale: 1, y: 112, spacing: 306, speed: 0.26},
+	{kind: 1, scale: 0.8, y: 154, spacing: 384, speed: 0.36},
+}
+
 func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 	drawBackground(screen, g.assets.Sky)
+	s.drawClouds(g, screen)
 	// 熔岩区域会从右侧逐渐揭开熔岩洞背景；边界和地面共用同一个 lavaStart。
 	s.ground.DrawCaveBackground(screen, g.assets.Cave)
 	for _, p := range s.pipes.Pipes() {
 		// 熔岩洞里的障碍物换成石钟乳 / 石笋，和背景、地面风格保持一致。
 		if s.ground.KindAt(p.X+PipeWidth/2) == GroundLava {
-			p.DrawCave(screen, g.assets.Stalactite)
+			p.DrawCave(screen, g.assets.StalactiteTip)
 		} else {
 			p.Draw(screen, g.assets.Wall)
 		}
@@ -160,6 +187,22 @@ func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 	s.ground.Draw(screen, g.assets.GroundNormal, g.assets.GroundLava, g.assets.LavaEdge, g.assets.LavaFlames)
 	s.drawLevelSign(g, screen)
 	s.player.Draw(screen, s.playerImage(g), s.playerAlpha())
+}
+
+// drawClouds 在天空上画三层视差滚动的云。
+// 云画在洞窟背景之前，所以进入熔岩洞后会被洞窟挡住，只在左侧天空还露着时可见。
+func (s *playScene) drawClouds(g *Game, screen *ebiten.Image) {
+	if len(g.assets.Clouds) == 0 {
+		return
+	}
+
+	offset := s.ground.Offset()
+	for _, c := range cloudSpecs {
+		if c.kind >= len(g.assets.Clouds) {
+			continue
+		}
+		drawCloudLayer(screen, g.assets.Clouds[c.kind], c.scale, c.y, c.spacing, c.speed, offset)
+	}
 }
 
 // 路牌木牌上的文字区域（相对贴图左上角）。

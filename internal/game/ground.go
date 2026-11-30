@@ -59,6 +59,17 @@ func (g *Ground) LavaStart() float64 {
 	return g.lavaStart
 }
 
+// Transitioning 报告是否正处在「第一关 → 熔岩洞」的过渡期。
+// 这段时间洞口还露在画面里，洞口区域不应该出现障碍物。
+func (g *Ground) Transitioning() bool {
+	return g.lavaOn && g.lavaStart > 0
+}
+
+// Offset 返回地面已经滚动的距离，云朵等背景层用它做视差滚动。
+func (g *Ground) Offset() float64 {
+	return g.offset
+}
+
 // Update 按世界卷动速度推进地面偏移，让熔岩边界和地面同速左移。
 func (g *Ground) Update(speed float64) {
 	g.offset += speed
@@ -90,12 +101,16 @@ func (g *Ground) Draw(dst, normal, lava, edge *ebiten.Image, flames []*ebiten.Im
 
 // DrawCaveBackground 把洞窟背景只绘制在熔岩区域，和熔岩地面共用同一条边界。
 // 随着边界向左滚动，天空会被洞窟逐渐遮住，直到整个画面都变成熔岩洞。
+//
+// 洞窟贴图本身是整块不透明的：滑入时用「按横条切分、每条错开一点」的方式画，
+// 让左边缘呈起伏的岩石轮廓；完全进入洞穴后（from <= 0）一次性整块绘制，
+// 洞口衔接的痕迹也就随之消失，不会在画面里留下任何接缝。
 func (g *Ground) DrawCaveBackground(dst, cave *ebiten.Image) {
 	if !g.lavaOn {
 		return
 	}
 
-	from := math.Max(g.lavaStart, 0)
+	from := g.lavaStart
 	if from >= ScreenWidth {
 		return
 	}
@@ -104,22 +119,40 @@ func (g *Ground) DrawCaveBackground(dst, cave *ebiten.Image) {
 		return
 	}
 
-	// 洞口左侧压暗天空，避免明亮的天空和深色洞穴之间出现一条生硬的竖线。
+	// 洞口左侧压暗天空，避免明亮的天空和深色洞穴之间出现生硬的竖线。
+	// 阴影的右端对齐洞口轮廓中最靠右的一档，否则洞窟和阴影之间会漏出一条
+	// 没被压暗的天空，看上去就像洞口附近换了一种蓝色。
 	const shadowWidth = 48
 	for i := 0; i < shadowWidth; i++ {
-		x := from - float64(i)
+		x := from + caveEdgeMax - float64(i)
 		if x < 0 {
 			break
 		}
 		t := 1 - float64(i)/shadowWidth
 		vector.FillRect(dst, float32(x), 0, 1, float32(GroundTop),
-			color.RGBA{A: uint8(110 * t * t)}, false)
+			color.RGBA{A: uint8(78 * t * t)}, false)
 	}
 
-	// 洞窟背景跟着边界一起向左滑入，画面里的岩石和洞顶会随世界移动。
-	op := &ebiten.DrawImageOptions{}
-	op.GeoM.Translate(from, 0)
-	dst.DrawImage(cave, op)
+	// 分横条绘制，每条按正弦错开，形成起伏的洞口轮廓。
+	b := cave.Bounds()
+	for y := 0; y < b.Dy(); y += caveBandH {
+		y1 := min(y+caveBandH, b.Dy())
+		src := cave.SubImage(image.Rect(b.Min.X, b.Min.Y+y, b.Max.X, b.Min.Y+y1)).(*ebiten.Image)
+		op := &ebiten.DrawImageOptions{}
+		op.GeoM.Translate(from+mouthEdgeAt(y), float64(y))
+		dst.DrawImage(src, op)
+	}
+}
+
+const (
+	caveBandH   = 8    // 洞口轮廓的横条高度：越小越平滑，8px 的台阶正好是像素风的尺度
+	caveEdgeMax = 23.0 // mouthEdgeAt 的最大值，阴影右端按它对齐
+)
+
+// mouthEdgeAt 返回洞口轮廓在 y 处的横向错位量。
+// 横条错位和阴影对齐共用这个函数，两者不会脱节而在洞口漏出一线天空。
+func mouthEdgeAt(y int) float64 {
+	return 12 + 7*math.Sin(float64(y)/38.0+0.4) + 4*math.Sin(float64(y)/13.0+1.9)
 }
 
 // drawFlames 在熔岩区域上方绘制跳动的火苗。
