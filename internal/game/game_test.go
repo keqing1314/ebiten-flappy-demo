@@ -132,15 +132,15 @@ func TestPipeFieldGapChangeIsLimited(t *testing.T) {
 
 func TestHealthHurtAndInvulnerability(t *testing.T) {
 	h := NewHealth(MaxHearts)
-	if h.Hearts() != MaxHearts || h.Max() != MaxHearts || h.Dead() {
-		t.Fatalf("满血状态不正确: hearts=%d max=%d", h.Hearts(), h.Max())
+	if h.HalfHearts() != MaxHearts*HalfHeartsPerHeart || h.Max() != MaxHearts || h.Dead() {
+		t.Fatalf("满血状态不正确: halfHearts=%d max=%d", h.HalfHearts(), h.Max())
 	}
 
 	if !h.Hurt() {
 		t.Fatal("满血时第一次碰撞应当扣血")
 	}
-	if got := h.Hearts(); got != MaxHearts-1 {
-		t.Fatalf("受伤后剩余 %d 颗心, 期望 %d", got, MaxHearts-1)
+	if got := h.HalfHearts(); got != MaxHearts*HalfHeartsPerHeart-1 {
+		t.Fatalf("受伤后剩余 %d 颗半心, 期望 %d", got, MaxHearts*HalfHeartsPerHeart-1)
 	}
 	if !h.Invulnerable() {
 		t.Fatal("受伤后应当进入无敌时间")
@@ -164,15 +164,16 @@ func TestHealthHurtAndInvulnerability(t *testing.T) {
 	if !h.Hurt() {
 		t.Fatal("无敌时间结束后应当可以再次扣血")
 	}
-	if got := h.Hearts(); got != MaxHearts-2 {
-		t.Fatalf("第二次受伤后剩余 %d 颗心, 期望 %d", got, MaxHearts-2)
+	if got := h.HalfHearts(); got != MaxHearts*HalfHeartsPerHeart-2 {
+		t.Fatalf("第二次受伤后剩余 %d 颗半心, 期望 %d", got, MaxHearts*HalfHeartsPerHeart-2)
 	}
 }
 
 func TestHealthDiesWhenHeartsRunOut(t *testing.T) {
 	h := NewHealth(2)
 
-	for i := 0; i < 2; i++ {
+	// 每次碰撞只扣半颗心，两颗心需要 4 次伤害才会耗尽。
+	for i := 0; i < h.MaxHalfHearts(); i++ {
 		if !h.Hurt() {
 			t.Fatalf("第 %d 次受伤应当生效", i+1)
 		}
@@ -184,8 +185,8 @@ func TestHealthDiesWhenHeartsRunOut(t *testing.T) {
 	if !h.Dead() {
 		t.Fatal("两颗心都扣完后应当判定为死亡")
 	}
-	if got := h.Hearts(); got != 0 {
-		t.Fatalf("死亡时剩余 %d 颗心, 期望 0", got)
+	if got := h.HalfHearts(); got != 0 {
+		t.Fatalf("死亡时剩余 %d 颗半心, 期望 0", got)
 	}
 	if h.Hurt() {
 		t.Fatal("死亡后不应再扣血")
@@ -218,8 +219,8 @@ func TestPlaySceneCeilingHurtsAndClamps(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if got := s.health.Hearts(); got != 2 {
-		t.Fatalf("撞到天花板后剩余 %d 颗心, 期望 2", got)
+	if got := s.health.HalfHearts(); got != 3*HalfHeartsPerHeart-1 {
+		t.Fatalf("撞到天花板后剩余 %d 颗半心, 期望 %d", got, 3*HalfHeartsPerHeart-1)
 	}
 	if s.player.Y != 0 {
 		t.Fatalf("角色应被贴回屏幕顶边, y = %v", s.player.Y)
@@ -242,8 +243,8 @@ func TestPlaySceneNormalGroundIsSafe(t *testing.T) {
 			t.Fatalf("角色不应陷进地面, bottom = %v, 地面顶部 %v", bottom, GroundTop)
 		}
 	}
-	if got := s.health.Hearts(); got != 3 {
-		t.Fatalf("普通地面不应扣血, 剩余 %d 颗心", got)
+	if got := s.health.HalfHearts(); got != 3*HalfHeartsPerHeart {
+		t.Fatalf("普通地面不应扣血, 剩余 %d 颗半心", got)
 	}
 	if got := s.player.Rect().Bottom(); math.Abs(got-GroundTop) > 1e-9 {
 		t.Fatalf("角色应当站在地面上, bottom = %v, 期望 %v", got, GroundTop)
@@ -441,8 +442,8 @@ func TestHealthShieldAbsorbsCollisions(t *testing.T) {
 		if !h.Hurt() {
 			t.Fatalf("第 %d 次碰撞应当生效", i+1)
 		}
-		if got := h.Hearts(); got != 2 {
-			t.Fatalf("有头盔时不应扣心, 剩余 %d 颗", got)
+		if got := h.HalfHearts(); got != 2*HalfHeartsPerHeart {
+			t.Fatalf("有头盔时不应扣心, 剩余 %d 颗半心", got)
 		}
 		for j := 0; j < InvulnTicks; j++ {
 			h.Update()
@@ -456,8 +457,8 @@ func TestHealthShieldAbsorbsCollisions(t *testing.T) {
 	if !h.Hurt() {
 		t.Fatal("护盾耗尽后的碰撞应当扣心")
 	}
-	if got := h.Hearts(); got != 1 {
-		t.Fatalf("护盾耗尽后应扣 1 颗心, 剩余 %d 颗", got)
+	if got := h.HalfHearts(); got != 2*HalfHeartsPerHeart-1 {
+		t.Fatalf("护盾耗尽后应扣半颗心, 剩余 %d 颗半心", got)
 	}
 }
 
@@ -481,10 +482,10 @@ func TestHealthHealCapsAtMax(t *testing.T) {
 		h.Update()
 	}
 	if got := h.Heal(5); got != 1 {
-		t.Fatalf("应当只恢复 1 颗心, 实际 %d 颗", got)
+		t.Fatalf("应当只恢复 1 颗半心, 实际 %d 颗半心", got)
 	}
-	if got := h.Hearts(); got != MaxHearts {
-		t.Fatalf("回血后应回到上限 %d, 实际 %d", MaxHearts, got)
+	if got := h.HalfHearts(); got != MaxHearts*HalfHeartsPerHeart {
+		t.Fatalf("回血后应回到上限 %d 颗半心, 实际 %d", MaxHearts*HalfHeartsPerHeart, got)
 	}
 }
 
@@ -676,8 +677,8 @@ func TestPlaySceneAppliesPickedItems(t *testing.T) {
 	if err := s.Update(newTestGame()); err != nil {
 		t.Fatal(err)
 	}
-	if got := s.health.Hearts(); got != MaxHearts {
-		t.Fatalf("拾取回血道具后应回满, 实际 %d 颗", got)
+	if got := s.health.HalfHearts(); got != MaxHearts*HalfHeartsPerHeart {
+		t.Fatalf("拾取回血道具后应回满, 实际 %d 颗半心", got)
 	}
 
 	// 减速：卷动速度下降。

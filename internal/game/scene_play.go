@@ -256,19 +256,27 @@ func (s *playScene) playerAlpha() float64 {
 	return 1
 }
 
-// drawHearts 在左上角画出血条：剩余的心用不透明图标，已经失去的用半透明图标。
+// drawHearts 在左上角画出血条：满心显示完整图标，只剩半颗心时显示半心图标，
+// 已经失去的槽位用半透明图标占位。
 func (s *playScene) drawHearts(g *Game, screen *ebiten.Image) {
-	img := g.assets.Heart
-	// 贴图是 1024x1024，按 HUD 需要的尺寸等比缩放。
-	scale := HeartSize / float64(img.Bounds().Dy())
-
 	for i := 0; i < s.health.Max(); i++ {
+		img := g.assets.Heart
+		alpha := 1.0
+		switch remaining := s.health.HalfHearts() - i*HalfHeartsPerHeart; {
+		case remaining <= 0:
+			// 空槽位画得淡一些，玩家一眼就能数出还剩几颗心。
+			alpha = 0.25
+		case remaining == 1:
+			img = g.assets.HeartHalf
+		}
+
+		// 满心和半心贴图尺寸、留白完全一致，直接等比缩放到 HUD 尺寸即可。
+		scale := HeartSize / float64(img.Bounds().Dy())
 		op := &ebiten.DrawImageOptions{}
 		op.GeoM.Scale(scale, scale)
 		op.GeoM.Translate(HeartMarginX+float64(i)*(HeartSize+HeartGap), HeartMarginY)
-		if i >= s.health.Hearts() {
-			// 空槽位画得淡一些，玩家一眼就能数出还剩几颗心。
-			op.ColorScale.ScaleAlpha(0.25)
+		if alpha < 1 {
+			op.ColorScale.ScaleAlpha(float32(alpha))
 		}
 		screen.DrawImage(img, op)
 	}

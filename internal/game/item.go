@@ -59,7 +59,7 @@ var itemSpecs = []itemSpec{
 		Kind:   ItemHeart,
 		Weight: 40,
 		CanPick: func(s *playScene) bool {
-			return s.health.Hearts() < s.health.Max()
+			return s.health.HalfHearts() < s.health.MaxHalfHearts()
 		},
 		Image: func(a *assets.Assets) *ebiten.Image { return a.ItemHeart },
 		Apply: func(s *playScene) { s.health.Heal(1) },

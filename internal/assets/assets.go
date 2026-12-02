@@ -38,8 +38,9 @@ const LavaFlameFrameCount = 3
 type Assets struct {
 	Sky    *ebiten.Image // 背景，640x360，正好铺满逻辑画布
 	Wall   *ebiten.Image // 土管，21x361
-	Player *ebiten.Image // 主角菲比的第一帧，77x75（标题画面用）
-	Heart  *ebiten.Image // 血条图标，1024x1024，绘制时按 HUD 尺寸缩放
+	Player    *ebiten.Image // 主角菲比的第一帧，77x75（标题画面用）
+	Heart     *ebiten.Image // 血条图标（满心），1920x1920，绘制时按 HUD 尺寸缩放
+	HeartHalf *ebiten.Image // 血条图标（半心），1920x1920，绘制时按 HUD 尺寸缩放
 
 	// 地面贴图（80x40），由 tools/gen_ground.py 程序化生成，横向平铺时没有接缝。
 	GroundNormal *ebiten.Image // 普通地面
@@ -133,8 +134,11 @@ func Load() (*Assets, error) {
 			a.playerSource = src
 		}
 	}
-	if a.Heart, _, err = ebitenutil.NewImageFromFileSystem(dir, "heart.png"); err != nil {
-		return nil, fmt.Errorf("加载 heart.png 失败: %w", err)
+	if a.Heart, _, err = ebitenutil.NewImageFromFileSystem(dir, "heart_full.png"); err != nil {
+		return nil, fmt.Errorf("加载 heart_full.png 失败: %w", err)
+	}
+	if a.HeartHalf, _, err = ebitenutil.NewImageFromFileSystem(dir, "heart_half.png"); err != nil {
+		return nil, fmt.Errorf("加载 heart_half.png 失败: %w", err)
 	}
 	if a.ItemHeart, _, err = ebitenutil.NewImageFromFileSystem(dir, "item_heart.png"); err != nil {
 		return nil, fmt.Errorf("加载 item_heart.png 失败: %w", err)
