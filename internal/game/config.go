@@ -49,6 +49,10 @@ const (
 	// PlayerX 是角色固定的水平位置（左边缘）。角色只做上下运动，横向不移动。
 	PlayerX = 120.0
 
+	// RunFrameTicks 是地面奔跑动画每帧持续的 tick 数。
+	// 14 帧 × 3 tick = 42 tick（0.7 秒）跑完一圈，接近原视频约 0.58 秒的步频。
+	RunFrameTicks = 3
+
 	// ScrollSpeed 是开局时的卷动速度，单位：像素/tick。
 	// 存活时间越长速度越快，曲线见 ScrollSpeedAt。
 	ScrollSpeed = 3.0

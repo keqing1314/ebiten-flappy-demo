@@ -117,7 +117,7 @@ ebiten-flappy-demo/
 └── internal/
     ├── assets/
     │   ├── assets.go            go:embed 加载贴图与字体
-    │   ├── images/              sky / cloud0~1 / wall / ground_normal / ground_lava / cave_bg / stalactite_tip / lava_edge / signpost / lava_flame0~2 / feibi_fly0~1 / heart_full / heart_half 与四个道具图标（嵌入二进制）
+    │   ├── images/              sky / cloud0~1 / wall / ground_normal / ground_lava / cave_bg / stalactite_tip / lava_edge / signpost / lava_flame0~2 / feibi_fly0~1 / feibi_run0~13 / heart_full / heart_half 与四个道具图标（嵌入二进制）
     │   └── source/              原始高清素材（不嵌入二进制）
     ├── game/
     │   ├── game.go              Game：实现 ebiten.Game（Update / Draw / Layout）
@@ -175,11 +175,20 @@ ebiten-flappy-demo/
 按 `F1` 可以看到实际参与判定的矩形。
 
 **角色动画**
-主角的飞行姿态不是按时间播放的循环动画，而是由竖直速度直接选帧：`Player.Frame` 把
-`VelY ∈ [JumpVelocity, MaxFallSpeed]` 映射到 2 帧中的一帧——起跳和上升时是最「挺身」的第 0 帧，
-明显下落时是略微俯冲的第 1 帧。动作和运动完全同步，也不会出现「站着不动还在挥手」的违和感。
-2 张帧图由 `source/feibi_flyN.png` 统一缩放到 77x75，画布对齐，切换时角色不会跳位。
-新增帧只需把图片按顺序放进 `images/`，并把 `assets.PlayerFrameCount` 改成新数量。
+主角有两套动画，按「是否踩在地面上」切换（`Player.Grounded`，由场景在落地判定时置位）：
+
+- **飞行姿态**：不是按时间播放的循环动画，而是由竖直速度直接选帧：`Player.Frame` 把
+  `VelY ∈ [JumpVelocity, MaxFallSpeed]` 映射到 2 帧中的一帧——起跳和上升时是最「挺身」的第 0 帧，
+  明显下落时是略微俯冲的第 1 帧。动作和运动完全同步，也不会出现「站着不动还在挥手」的违和感。
+- **地面奔跑**：`assets.PlayerRunFrames` 是 14 帧的跑步循环，`RunFrame` 每 `RunFrameTicks` 个
+  tick 换一帧、跑完一圈从头再来。世界一直在向左滚动，角色看起来就像沿着地面奔跑；一起跳立刻换回飞行姿态。
+
+两套帧图都缩放到 77x75 且画布对齐（脚底贴着画布底边），所以落地、起跳时角色不会跳位。
+新增飞行帧只需把图片按顺序放进 `images/`，并把 `assets.PlayerFrameCount` 改成新数量；
+奔跑帧同理改 `assets.PlayerRunFrameCount`。
+
+奔跑帧取自一段跑步视频：逐帧抠掉浅色背景、按脚底基线对齐后缩放到 77x75。
+14 帧的高清原图见 `source/feibi_run_sheet.png`（7 列 × 2 行，正好一圈），改动后可以重新导出。
 
 **难度曲线**
 标题画面可以选择难度，两种模式只有卷动速度曲线不同。`difficulty.go` 的 `SpeedAt` 让速度随存活时间按对数增长：
@@ -215,7 +224,9 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 **资源打包**
 `assets.go` 用 `//go:embed images/*.png` 把图片编译进二进制。
 主角的 2 张姿态帧 `images/feibi_fly0.png` ~ `feibi_fly1.png` 是把 `source/feibi_flyN.png`
-统一缩放到 77x75 后的运行时版本；两张地面贴图 `images/ground_normal.png` / `ground_lava.png`、
+统一缩放到 77x75 后的运行时版本；14 张奔跑帧 `images/feibi_run0.png` ~ `feibi_run13.png`
+则是把 `source/feibi_run_sheet.png` 里的 14 个动作抠图、按脚底基线对齐后缩放到 77x75 得到的。
+两张地面贴图 `images/ground_normal.png` / `ground_lava.png`、
 熔岩洞背景 `images/cave_bg.png`、石钟乳 `images/stalactite_tip.png`
 （石钟乳和石笋共用这一张）、焦黑过渡带 `images/lava_edge.png`、路牌 `images/signpost.png`、
 3 帧火苗 `images/lava_flame0~2.png` 和云朵 `images/cloud0~1.png`

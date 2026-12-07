@@ -251,6 +251,38 @@ func TestPlaySceneNormalGroundIsSafe(t *testing.T) {
 	}
 }
 
+func TestPlayerGroundedFollowsContact(t *testing.T) {
+	s := newTestPlayScene(3)
+	g := newTestGame()
+
+	// 开局的角色悬在半空，不算在地面上。
+	if err := s.Update(g); err != nil {
+		t.Fatal(err)
+	}
+	if s.player.Grounded {
+		t.Fatal("悬空时不应判定为在地面上")
+	}
+
+	// 放任下落，落地后应当被标记为在地面上（画面这时会播放奔跑动画）。
+	for i := 0; i < 600 && !s.player.Grounded; i++ {
+		if err := s.Update(g); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !s.player.Grounded {
+		t.Fatal("掉到地面上后应当判定为在地面上")
+	}
+
+	// 一起跳就离开地面，立刻换回飞行姿态。
+	s.player.Jump()
+	if err := s.Update(g); err != nil {
+		t.Fatal(err)
+	}
+	if s.player.Grounded {
+		t.Fatal("起跳后不应再判定为在地面上")
+	}
+}
+
 func TestPlaySceneLavaGroundDrainsHeartsThenGameOver(t *testing.T) {
 	s := newTestPlayScene(3)
 	s.pipes.score = LevelTwoScore // 进入第二关，地面变成熔岩
@@ -549,6 +581,35 @@ func TestPlayerFrameFollowsVelocity(t *testing.T) {
 		if got := p.Frame(n); got != 0 {
 			t.Fatalf("%d 帧动画应返回 0, 实际 %d", n, got)
 		}
+	}
+}
+
+func TestRunFrameLoops(t *testing.T) {
+	const frames = assets.PlayerRunFrameCount
+
+	// 每 RunFrameTicks 个 tick 前进一帧，按顺序播放。
+	for f := 0; f < frames; f++ {
+		for d := 0; d < RunFrameTicks; d++ {
+			ticks := f*RunFrameTicks + d
+			if got := RunFrame(ticks, frames); got != f {
+				t.Fatalf("第 %d 个 tick 应显示第 %d 帧, 实际 %d", ticks, f, got)
+			}
+		}
+	}
+
+	// 跑完一整圈后回到第 0 帧，动作无缝循环。
+	if got := RunFrame(frames*RunFrameTicks, frames); got != 0 {
+		t.Fatalf("跑完一圈后应回到第 0 帧, 实际 %d", got)
+	}
+
+	// 帧数不足或时间为负时都必须返回合法索引。
+	for _, n := range []int{0, 1} {
+		if got := RunFrame(123, n); got != 0 {
+			t.Fatalf("%d 帧动画应返回 0, 实际 %d", n, got)
+		}
+	}
+	if got := RunFrame(-5, frames); got != 0 {
+		t.Fatalf("负数 tick 应返回第 0 帧, 实际 %d", got)
 	}
 }
 

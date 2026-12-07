@@ -21,6 +21,11 @@ type Player struct {
 	Scale float64 // 缩放比例，1 是原始大小（缩小道具会把它调小）
 	VelY  float64 // 竖直速度，单位：像素/tick，向下为正
 
+	// Grounded 表示这一 tick 角色是否踩在地面上。
+	// 每个 tick 由 Update 先清空，再由场景在落地判定时置位，
+	// 画面据此决定播放奔跑动画还是飞行姿态。
+	Grounded bool
+
 	shrinkTicks int // 缩小效果还剩多少 tick，0 表示没有缩小
 }
 
@@ -63,6 +68,9 @@ func (p *Player) Jump() {
 
 // Update 按固定步长推进一个 tick 的物理模拟。
 func (p *Player) Update() {
+	// 落地状态每 tick 重新判定，避免起跳后还残留上一 tick 的「在地面上」标记。
+	p.Grounded = false
+
 	p.VelY += Gravity
 	if p.VelY > MaxFallSpeed {
 		p.VelY = MaxFallSpeed
@@ -90,6 +98,19 @@ func (p *Player) Frame(frames int) int {
 	t := (p.VelY - JumpVelocity) / (MaxFallSpeed - JumpVelocity)
 	t = math.Min(math.Max(t, 0), 1)
 	return int(t*float64(frames-1) + 0.5)
+}
+
+// RunFrame 返回地面奔跑动画的帧索引（共 frames 帧）。
+// 与按速度选帧的飞行姿态不同，奔跑是循环播放的：每 RunFrameTicks 个 tick 换一帧，
+// 播完一整圈再从头开始，所以只要帧数不变，动作就会一直连贯地循环下去。
+func RunFrame(ticks, frames int) int {
+	if frames <= 0 {
+		return 0
+	}
+	if ticks < 0 {
+		ticks = 0
+	}
+	return (ticks / RunFrameTicks) % frames
 }
 
 // Rect 返回当前的碰撞盒（体型会随 Scale 变化）。

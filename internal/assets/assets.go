@@ -28,6 +28,10 @@ var imageFS embed.FS
 // 帧序列从「挺身向上」过渡到「微微俯冲」，绘制时按角色的竖直速度选择。
 const PlayerFrameCount = 2
 
+// PlayerRunFrameCount 是主角在地面上奔跑的动画帧数，对应 images/feibi_run0.png ~ feibi_run13.png。
+// 这 14 帧正好构成一整圈跑步循环，播放顺序即文件序号。
+const PlayerRunFrameCount = 14
+
 // LavaFlameFrameCount 是熔岩地表火苗的动画帧数，对应 images/lava_flame0.png ~ lava_flame2.png。
 const LavaFlameFrameCount = 3
 
@@ -58,6 +62,9 @@ type Assets struct {
 
 	// PlayerFrames 是主角的飞行姿态动画帧（77x75），从挺身到微微俯冲依次排列。
 	PlayerFrames []*ebiten.Image
+	// PlayerRunFrames 是主角在地面奔跑的动画帧（77x75），一个循环的 14 个动作，
+	// 由一段跑步视频逐帧抠图得到（原始帧见 source/feibi_run_sheet.png）。
+	PlayerRunFrames []*ebiten.Image
 
 	// 道具图标（都是 1024x1024，绘制时按 ItemSize 缩放）。
 	ItemHeart  *ebiten.Image // 恢复一颗心
@@ -133,6 +140,16 @@ func Load() (*Assets, error) {
 			a.Player = img
 			a.playerSource = src
 		}
+	}
+	// 地面奔跑动画：14 帧循环，画布与飞行帧一致，切换时角色不会跳位。
+	a.PlayerRunFrames = make([]*ebiten.Image, PlayerRunFrameCount)
+	for i := 0; i < PlayerRunFrameCount; i++ {
+		name := fmt.Sprintf("feibi_run%d.png", i)
+		img, _, err := ebitenutil.NewImageFromFileSystem(dir, name)
+		if err != nil {
+			return nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+		}
+		a.PlayerRunFrames[i] = img
 	}
 	if a.Heart, _, err = ebitenutil.NewImageFromFileSystem(dir, "heart_full.png"); err != nil {
 		return nil, fmt.Errorf("加载 heart_full.png 失败: %w", err)

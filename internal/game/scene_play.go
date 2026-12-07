@@ -99,6 +99,7 @@ func (s *playScene) Update(g *Game) error {
 	if body.Bottom() > GroundTop {
 		s.player.Y = GroundTop - body.H
 		s.player.VelY = 0
+		s.player.Grounded = true
 		body = s.player.Rect()
 		// 只有角色脚下的地面已经是熔岩时才会受伤。
 		if s.ground.KindAt(body.X+body.W/2) == GroundLava {
@@ -239,9 +240,14 @@ func (s *playScene) drawLevelSign(g *Game, screen *ebiten.Image) {
 		color.RGBA{R: 0x40, G: 0x22, B: 0x0c, A: 0xff})
 }
 
-// playerImage 返回当前飞行姿态对应的贴图。
-// 帧序列从挺身到俯冲，由竖直速度决定，所以动作始终和运动同步。
+// playerImage 返回当前姿态对应的贴图。
+// 踩在地面上时播放 14 帧奔跑循环——世界在向左滚动，看起来就像角色沿着地面奔跑；
+// 离地后换回按竖直速度选帧的飞行姿态，动作始终和运动同步。
 func (s *playScene) playerImage(g *Game) *ebiten.Image {
+	if s.player.Grounded && len(g.assets.PlayerRunFrames) > 0 {
+		frames := g.assets.PlayerRunFrames
+		return frames[RunFrame(s.ticks, len(frames))]
+	}
 	frames := g.assets.PlayerFrames
 	return frames[s.player.Frame(len(frames))]
 }
