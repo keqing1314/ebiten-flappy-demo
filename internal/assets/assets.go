@@ -17,22 +17,22 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/text/v2"
 )
 
-// imageFS 把 images 目录下的所有 png 打进程序里。
+// imageFS 把 images 目录下按用途分组的 png 打进程序里。
 // 注意：embed 只能包含当前目录及其子目录，所以资源文件必须放在本包内部。
 // 原始高清素材放在 source/ 子目录中，不会被这条通配规则嵌入二进制。
 //
-//go:embed images/*.png
+//go:embed images/*/*.png
 var imageFS embed.FS
 
-// PlayerFrameCount 是主角飞行姿态的帧数，对应 images/feibi_fly0.png ~ feibi_fly1.png。
-// 帧序列从「挺身向上」过渡到「微微俯冲」，绘制时按角色的竖直速度选择。
-const PlayerFrameCount = 2
+// PlayerFrameCount 是主角飞行姿态的帧数，对应 images/player/feibi_fly0.png ~ feibi_fly13.png。
+// 这 14 帧是从一段飞行动作视频中逐帧抽出的一个完整循环，绘制时按角色的竖直速度选择。
+const PlayerFrameCount = 14
 
-// PlayerRunFrameCount 是主角在地面上奔跑的动画帧数，对应 images/feibi_run0.png ~ feibi_run13.png。
+// PlayerRunFrameCount 是主角在地面上奔跑的动画帧数，对应 images/player/feibi_run0.png ~ feibi_run13.png。
 // 这 14 帧正好构成一整圈跑步循环，播放顺序即文件序号。
 const PlayerRunFrameCount = 14
 
-// LavaFlameFrameCount 是熔岩地表火苗的动画帧数，对应 images/lava_flame0.png ~ lava_flame2.png。
+// LavaFlameFrameCount 是熔岩地表火苗的动画帧数，对应 images/environment/lava_flame0.png ~ lava_flame2.png。
 const LavaFlameFrameCount = 3
 
 // Assets 是加载完成的资源集合。
@@ -60,7 +60,8 @@ type Assets struct {
 	// Clouds 是天空的云朵贴图（两种尺寸），按视差滚动绘制。
 	Clouds []*ebiten.Image
 
-	// PlayerFrames 是主角的飞行姿态动画帧（77x75），从挺身到微微俯冲依次排列。
+	// PlayerFrames 是主角的飞行姿态动画帧（77x75），
+	// 由一段飞行动作视频逐帧抠图得到（原始帧见 source/feibi_fly_sheet.png）。
 	PlayerFrames []*ebiten.Image
 	// PlayerRunFrames 是主角在地面奔跑的动画帧（77x75），一个循环的 14 个动作，
 	// 由一段跑步视频逐帧抠图得到（原始帧见 source/feibi_run_sheet.png）。
@@ -87,53 +88,53 @@ func Load() (*Assets, error) {
 
 	// NewImageFromFileSystem 会解码 png 并生成可供 GPU 使用的 *ebiten.Image。
 	// 第二个返回值是原始 image.Image，这里只有窗口图标用得上。
-	if a.Sky, _, err = ebitenutil.NewImageFromFileSystem(dir, "sky.png"); err != nil {
-		return nil, fmt.Errorf("加载 sky.png 失败: %w", err)
+	if a.Sky, _, err = loadImage(dir, "background/sky.png"); err != nil {
+		return nil, err
 	}
-	if a.Wall, _, err = ebitenutil.NewImageFromFileSystem(dir, "wall.png"); err != nil {
-		return nil, fmt.Errorf("加载 wall.png 失败: %w", err)
+	if a.Wall, _, err = loadImage(dir, "environment/wall.png"); err != nil {
+		return nil, err
 	}
-	if a.GroundNormal, _, err = ebitenutil.NewImageFromFileSystem(dir, "ground_normal.png"); err != nil {
-		return nil, fmt.Errorf("加载 ground_normal.png 失败: %w", err)
+	if a.GroundNormal, _, err = loadImage(dir, "environment/ground_normal.png"); err != nil {
+		return nil, err
 	}
-	if a.GroundLava, _, err = ebitenutil.NewImageFromFileSystem(dir, "ground_lava.png"); err != nil {
-		return nil, fmt.Errorf("加载 ground_lava.png 失败: %w", err)
+	if a.GroundLava, _, err = loadImage(dir, "environment/ground_lava.png"); err != nil {
+		return nil, err
 	}
-	if a.Cave, _, err = ebitenutil.NewImageFromFileSystem(dir, "cave_bg.png"); err != nil {
-		return nil, fmt.Errorf("加载 cave_bg.png 失败: %w", err)
+	if a.Cave, _, err = loadImage(dir, "background/cave_bg.png"); err != nil {
+		return nil, err
 	}
-	if a.StalactiteTip, _, err = ebitenutil.NewImageFromFileSystem(dir, "stalactite_tip.png"); err != nil {
-		return nil, fmt.Errorf("加载 stalactite_tip.png 失败: %w", err)
+	if a.StalactiteTip, _, err = loadImage(dir, "environment/stalactite_tip.png"); err != nil {
+		return nil, err
 	}
-	if a.LavaEdge, _, err = ebitenutil.NewImageFromFileSystem(dir, "lava_edge.png"); err != nil {
-		return nil, fmt.Errorf("加载 lava_edge.png 失败: %w", err)
+	if a.LavaEdge, _, err = loadImage(dir, "environment/lava_edge.png"); err != nil {
+		return nil, err
 	}
-	if a.Signpost, _, err = ebitenutil.NewImageFromFileSystem(dir, "signpost.png"); err != nil {
-		return nil, fmt.Errorf("加载 signpost.png 失败: %w", err)
+	if a.Signpost, _, err = loadImage(dir, "environment/signpost.png"); err != nil {
+		return nil, err
 	}
-	for _, name := range []string{"cloud0.png", "cloud1.png"} {
-		img, _, err := ebitenutil.NewImageFromFileSystem(dir, name)
+	for _, name := range []string{"background/cloud0.png", "background/cloud1.png"} {
+		img, _, err := loadImage(dir, name)
 		if err != nil {
-			return nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+			return nil, err
 		}
 		a.Clouds = append(a.Clouds, img)
 	}
 	a.LavaFlames = make([]*ebiten.Image, LavaFlameFrameCount)
 	for i := 0; i < LavaFlameFrameCount; i++ {
-		name := fmt.Sprintf("lava_flame%d.png", i)
-		img, _, err := ebitenutil.NewImageFromFileSystem(dir, name)
+		name := fmt.Sprintf("environment/lava_flame%d.png", i)
+		img, _, err := loadImage(dir, name)
 		if err != nil {
-			return nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+			return nil, err
 		}
 		a.LavaFlames[i] = img
 	}
 	// 主角的动画帧：第 0 帧同时用作标题画面贴图和窗口图标。
 	a.PlayerFrames = make([]*ebiten.Image, PlayerFrameCount)
 	for i := 0; i < PlayerFrameCount; i++ {
-		name := fmt.Sprintf("feibi_fly%d.png", i)
-		img, src, err := ebitenutil.NewImageFromFileSystem(dir, name)
+		name := fmt.Sprintf("player/feibi_fly%d.png", i)
+		img, src, err := loadImage(dir, name)
 		if err != nil {
-			return nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+			return nil, err
 		}
 		a.PlayerFrames[i] = img
 		if i == 0 {
@@ -144,30 +145,30 @@ func Load() (*Assets, error) {
 	// 地面奔跑动画：14 帧循环，画布与飞行帧一致，切换时角色不会跳位。
 	a.PlayerRunFrames = make([]*ebiten.Image, PlayerRunFrameCount)
 	for i := 0; i < PlayerRunFrameCount; i++ {
-		name := fmt.Sprintf("feibi_run%d.png", i)
-		img, _, err := ebitenutil.NewImageFromFileSystem(dir, name)
+		name := fmt.Sprintf("player/feibi_run%d.png", i)
+		img, _, err := loadImage(dir, name)
 		if err != nil {
-			return nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+			return nil, err
 		}
 		a.PlayerRunFrames[i] = img
 	}
-	if a.Heart, _, err = ebitenutil.NewImageFromFileSystem(dir, "heart_full.png"); err != nil {
-		return nil, fmt.Errorf("加载 heart_full.png 失败: %w", err)
+	if a.Heart, _, err = loadImage(dir, "hud/heart_full.png"); err != nil {
+		return nil, err
 	}
-	if a.HeartHalf, _, err = ebitenutil.NewImageFromFileSystem(dir, "heart_half.png"); err != nil {
-		return nil, fmt.Errorf("加载 heart_half.png 失败: %w", err)
+	if a.HeartHalf, _, err = loadImage(dir, "hud/heart_half.png"); err != nil {
+		return nil, err
 	}
-	if a.ItemHeart, _, err = ebitenutil.NewImageFromFileSystem(dir, "item_heart.png"); err != nil {
-		return nil, fmt.Errorf("加载 item_heart.png 失败: %w", err)
+	if a.ItemHeart, _, err = loadImage(dir, "items/item_heart.png"); err != nil {
+		return nil, err
 	}
-	if a.ItemHelmet, _, err = ebitenutil.NewImageFromFileSystem(dir, "item_helmet.png"); err != nil {
-		return nil, fmt.Errorf("加载 item_helmet.png 失败: %w", err)
+	if a.ItemHelmet, _, err = loadImage(dir, "items/item_helmet.png"); err != nil {
+		return nil, err
 	}
-	if a.ItemShrink, _, err = ebitenutil.NewImageFromFileSystem(dir, "item_shrink.png"); err != nil {
-		return nil, fmt.Errorf("加载 item_shrink.png 失败: %w", err)
+	if a.ItemShrink, _, err = loadImage(dir, "items/item_shrink.png"); err != nil {
+		return nil, err
 	}
-	if a.ItemSlow, _, err = ebitenutil.NewImageFromFileSystem(dir, "item_slow.png"); err != nil {
-		return nil, fmt.Errorf("加载 item_slow.png 失败: %w", err)
+	if a.ItemSlow, _, err = loadImage(dir, "items/item_slow.png"); err != nil {
+		return nil, err
 	}
 
 	// 使用 Ebitengine 官方示例自带的像素字体 PressStart2P。
@@ -177,6 +178,15 @@ func Load() (*Assets, error) {
 	}
 
 	return a, nil
+}
+
+// loadImage 从内嵌的 images 目录解码一张 png，并统一补上出错文件的路径。
+func loadImage(dir fs.FS, name string) (*ebiten.Image, image.Image, error) {
+	img, src, err := ebitenutil.NewImageFromFileSystem(dir, name)
+	if err != nil {
+		return nil, nil, fmt.Errorf("加载 %s 失败: %w", name, err)
+	}
+	return img, src, nil
 }
 
 // NewFace 用内嵌字体创建一个指定字号（单位：像素）的文字样式。

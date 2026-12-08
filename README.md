@@ -102,7 +102,7 @@ go build -o ebiten-flappy-demo.exe .
 - 减速只在速度够快时才会刷出，并且不会把速度压到 `ScrollSpeedFloor` 以下，避免前期过早变简单。
 - 拾取先于碰撞判定：刚捡到的头盔能挡住同一 tick 的碰撞，缩小也能让本 tick 的碰撞盒立刻变小。
 
-**扩展新道具**只需要三步：在 `item.go` 加一个 `ItemKind` 常量、把贴图放进 `internal/assets/images`
+**扩展新道具**只需要三步：在 `item.go` 加一个 `ItemKind` 常量、把贴图放进 `internal/assets/images/items`
 并在 `assets.go` 里加载、在 `itemSpecs` 表里加一项（权重、出现条件、贴图、`Apply` 效果）。
 生成、绘制、拾取流程（`PipeField` / `playScene`）都不需要改动。
 
@@ -117,7 +117,12 @@ ebiten-flappy-demo/
 └── internal/
     ├── assets/
     │   ├── assets.go            go:embed 加载贴图与字体
-    │   ├── images/              sky / cloud0~1 / wall / ground_normal / ground_lava / cave_bg / stalactite_tip / lava_edge / signpost / lava_flame0~2 / feibi_fly0~1 / feibi_run0~13 / heart_full / heart_half 与四个道具图标（嵌入二进制）
+    │   ├── images/              运行时贴图（嵌入二进制），按用途分组
+    │   │   ├── background/      天空、洞窟背景、云朵
+    │   │   ├── environment/     土管、地面、熔岩、石钟乳、路牌、火苗
+    │   │   ├── player/          菲比飞行与奔跑动画帧
+    │   │   ├── items/           四个道具图标
+    │   │   └── hud/             满心 / 半心图标
     │   └── source/              原始高清素材（不嵌入二进制）
     ├── game/
     │   ├── game.go              Game：实现 ebiten.Game（Update / Draw / Layout）
@@ -178,15 +183,17 @@ ebiten-flappy-demo/
 主角有两套动画，按「是否踩在地面上」切换（`Player.Grounded`，由场景在落地判定时置位）：
 
 - **飞行姿态**：不是按时间播放的循环动画，而是由竖直速度直接选帧：`Player.Frame` 把
-  `VelY ∈ [JumpVelocity, MaxFallSpeed]` 映射到 2 帧中的一帧——起跳和上升时是最「挺身」的第 0 帧，
-  明显下落时是略微俯冲的第 1 帧。动作和运动完全同步，也不会出现「站着不动还在挥手」的违和感。
+  `VelY ∈ [JumpVelocity, MaxFallSpeed]` 映射到 14 帧中的一帧——起跳和上升时靠前的帧，
+  下落越快越靠后。动作和运动完全同步，也不会出现「站着不动还在挥手」的违和感。
 - **地面奔跑**：`assets.PlayerRunFrames` 是 14 帧的跑步循环，`RunFrame` 每 `RunFrameTicks` 个
   tick 换一帧、跑完一圈从头再来。世界一直在向左滚动，角色看起来就像沿着地面奔跑；一起跳立刻换回飞行姿态。
 
-两套帧图都缩放到 77x75 且画布对齐（脚底贴着画布底边），所以落地、起跳时角色不会跳位。
-新增飞行帧只需把图片按顺序放进 `images/`，并把 `assets.PlayerFrameCount` 改成新数量；
+两套帧图都缩放到 77x75 的同一块画布上，所以落地、起跳时角色不会跳位。
+新增飞行帧只需把图片按顺序放进 `images/player/`，并把 `assets.PlayerFrameCount` 改成新数量；
 奔跑帧同理改 `assets.PlayerRunFrameCount`。
 
+飞行帧取自一段飞行动作视频：逐帧抠掉浅色背景后缩放到 77x75。
+14 帧的高清原图见 `source/feibi_fly_sheet.png`（7 列 × 2 行），改动后可以重新导出。
 奔跑帧取自一段跑步视频：逐帧抠掉浅色背景、按脚底基线对齐后缩放到 77x75。
 14 帧的高清原图见 `source/feibi_run_sheet.png`（7 列 × 2 行，正好一圈），改动后可以重新导出。
 
@@ -222,14 +229,14 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 `pauseScene` 只持有被暂停场景的引用，不复制任何游戏状态，因此可以盖在标题、游戏或失败画面上复用。
 
 **资源打包**
-`assets.go` 用 `//go:embed images/*.png` 把图片编译进二进制。
-主角的 2 张姿态帧 `images/feibi_fly0.png` ~ `feibi_fly1.png` 是把 `source/feibi_flyN.png`
-统一缩放到 77x75 后的运行时版本；14 张奔跑帧 `images/feibi_run0.png` ~ `feibi_run13.png`
-则是把 `source/feibi_run_sheet.png` 里的 14 个动作抠图、按脚底基线对齐后缩放到 77x75 得到的。
-两张地面贴图 `images/ground_normal.png` / `ground_lava.png`、
-熔岩洞背景 `images/cave_bg.png`、石钟乳 `images/stalactite_tip.png`
-（石钟乳和石笋共用这一张）、焦黑过渡带 `images/lava_edge.png`、路牌 `images/signpost.png`、
-3 帧火苗 `images/lava_flame0~2.png` 和云朵 `images/cloud0~1.png`
+`assets.go` 用 `//go:embed images/*/*.png` 把图片编译进二进制。
+主角的 14 张飞行帧 `images/player/feibi_fly0.png` ~ `images/player/feibi_fly13.png` 与 14 张奔跑帧
+`images/player/feibi_run0.png` ~ `images/player/feibi_run13.png`，分别取自 `source/feibi_fly_sheet.png`
+和 `source/feibi_run_sheet.png`，抠图后统一缩放到 77x75 作为运行时版本。
+两张地面贴图 `images/environment/ground_normal.png` / `images/environment/ground_lava.png`、
+熔岩洞背景 `images/background/cave_bg.png`、石钟乳 `images/environment/stalactite_tip.png`
+（石钟乳和石笋共用这一张）、焦黑过渡带 `images/environment/lava_edge.png`、路牌 `images/environment/signpost.png`、
+3 帧火苗 `images/environment/lava_flame0~2.png` 和云朵 `images/background/cloud0~1.png`
 都由 `tools/gen_ground.py` 直接生成（无需任何外部素材）。
 修改脚本里的配色后运行 `py -3 tools/gen_ground.py` 即可重新生成（需要 Pillow）。
 `source/ground_normal_alt.png` / `ground_lava_alt.png` 是备用纹理（当前未使用）。

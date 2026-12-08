@@ -10,7 +10,7 @@
 - 关卡路牌：指向第二关的木牌（84x104，文字由游戏绘制）；
 - 云朵：天空视差滚动用的两种云（88x36 / 58x28）。
 
-脚本会直接覆盖 internal/assets/images/ 下对应的 PNG。
+脚本会直接覆盖 internal/assets/images/ 下 background/ 与 environment/ 子目录里对应的 PNG。
 
 用法（需要 Pillow）：
     py -3 tools/gen_ground.py
@@ -24,6 +24,10 @@ from PIL import Image, ImageDraw
 
 ROOT = Path(__file__).resolve().parent.parent
 OUT_DIR = ROOT / "internal" / "assets" / "images"
+BG_DIR = OUT_DIR / "background"
+ENV_DIR = OUT_DIR / "environment"
+BG_DIR.mkdir(parents=True, exist_ok=True)
+ENV_DIR.mkdir(parents=True, exist_ok=True)
 
 W, H = 80, 40
 
@@ -70,7 +74,7 @@ for x, y, c in (
 ):
     d.point((x, y), fill=c)
 
-normal.save(OUT_DIR / "ground_normal.png")
+normal.save(ENV_DIR / "ground_normal.png")
 
 # ---------- 熔岩地面：焦黑岩壳 + 熔岩裂纹 ----------
 lava = Image.new("RGBA", (W, H), (0, 0, 0, 0))
@@ -136,7 +140,7 @@ for x, y in (
 ):
     d.point((x, y), fill=ember)
 
-lava.save(OUT_DIR / "ground_lava.png")
+lava.save(ENV_DIR / "ground_lava.png")
 
 # ---------- 熔岩洞背景（640x360） ----------
 # 洞顶用「起伏的岩层曲线 + 曲线上的悬挂峰」拼成一体，峰顶和岩层是同一条多边形，
@@ -238,7 +242,7 @@ for x, y in ((96, 250), (172, 208), (262, 272), (312, 188), (382, 244), (472, 20
 # 洞口不留透明遮罩：贴图整块不透明，滑入时的起伏边缘由 Go 侧按横条错位绘制，
 # 这样完全进入洞穴后整块贴在屏幕上，不会残留洞口接缝。
 
-cave.save(OUT_DIR / "cave_bg.png")
+cave.save(BG_DIR / "cave_bg.png")
 
 # ---------- 石钟乳：一张贴图，纵向拉伸填满洞顶到空隙的距离 ----------
 SPIKE_W = 41
@@ -273,7 +277,7 @@ for y in (8, 22, 38, 56, 74, 92):
     x1 = int(round(SPIKE_W / 2 + half))
     td.point((x0 + 1, y), fill=(184, 90, 48, 255))
     td.point((x1 - 1, y), fill=(158, 72, 42, 255))
-tip.save(OUT_DIR / "stalactite_tip.png")
+tip.save(ENV_DIR / "stalactite_tip.png")
 
 # ---------- 天空的云朵（两种大小） ----------
 def make_cloud(path, w, h, puffs, body_y):
@@ -291,9 +295,9 @@ def make_cloud(path, w, h, puffs, body_y):
     img.save(path)
 
 
-make_cloud(OUT_DIR / "cloud0.png", 88, 36,
+make_cloud(BG_DIR / "cloud0.png", 88, 36,
            ((22, 26, 16), (40, 20, 19), (60, 24, 16), (72, 28, 12), (48, 30, 20)), 26)
-make_cloud(OUT_DIR / "cloud1.png", 58, 28,
+make_cloud(BG_DIR / "cloud1.png", 58, 28,
            ((14, 20, 11), (28, 15, 13), (42, 19, 11), (24, 22, 12)), 18)
 
 # ---------- 单独的火苗（14x22，3 帧） ----------
@@ -325,7 +329,7 @@ for i, poly in enumerate(outer_shapes):
     d.polygon(shrink(poly, 0.22), fill=flame_core)
     for x, y in ((3, 2), (10, 4), (6, 0)):
         d.point((x, y), fill=flame_inner)
-    flame.save(OUT_DIR / f"lava_flame{i}.png")
+    flame.save(ENV_DIR / f"lava_flame{i}.png")
 
 # ---------- 普通地面到熔岩地面的焦黑过渡带（44x40） ----------
 # 加宽后两种地面的交接有一段「烧穿」的缓冲带，不再是一道窄窄的黑边：
@@ -383,7 +387,7 @@ for x, y in ((19, 12), (22, 24), (27, 20), (31, 28), (38, 24),
 
 # 左侧锯齿描一圈暗色，强调烧断的轮廓
 d.line(jagged, fill=(16, 9, 8, 255))
-edge.save(OUT_DIR / "lava_edge.png")
+edge.save(ENV_DIR / "lava_edge.png")
 
 # ---------- 关卡路牌（84x104，文字在游戏里用像素字体绘制） ----------
 # 木柱做得高一些，让牌面高于角色头部，经过时文字不会被挡住。
@@ -403,6 +407,6 @@ d.line([(8, 27), (70, 27)], fill=(158, 108, 52, 255))
 d.line([(8, 9), (8, 27)], fill=(158, 108, 52, 255))
 for x, y in ((11, 12), (11, 24), (67, 12), (67, 24)):
     d.point((x, y), fill=(60, 40, 20, 255))
-sign.save(OUT_DIR / "signpost.png")
+sign.save(ENV_DIR / "signpost.png")
 
-print(f"已生成地面、洞窟背景、石钟乳、火苗、过渡带、路牌和云朵到 {OUT_DIR}")
+print(f"已生成地面、洞窟背景、石钟乳、火苗、过渡带、路牌和云朵到 {BG_DIR} 与 {ENV_DIR}")

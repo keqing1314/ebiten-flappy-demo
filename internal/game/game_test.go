@@ -554,13 +554,13 @@ func TestPlayerFrameFollowsVelocity(t *testing.T) {
 		t.Fatalf("起跳时应显示第 0 帧, 实际 %d", got)
 	}
 
-	// 匀速悬停（VelY 为 0）还没到俯冲程度，两帧动画下仍显示第 0 帧。
+	// 匀速悬停（VelY 为 0）介于起跳和下落之间，应显示中间附近的帧。
 	p = NewPlayer(77, 75)
-	if got, want := p.Frame(frames), 0; got != want {
-		t.Fatalf("悬停时应显示第 %d 帧, 实际 %d", want, got)
+	if got := p.Frame(frames); got == 0 || got == frames-1 {
+		t.Fatalf("悬停时应显示中间姿态, 实际第 %d 帧", got)
 	}
 
-	// 一直下落：速度到达上限，显示最靠后的俯冲帧。
+	// 一直下落：速度到达上限，显示最靠后的帧。
 	for i := 0; i < 300; i++ {
 		p.Update()
 	}
