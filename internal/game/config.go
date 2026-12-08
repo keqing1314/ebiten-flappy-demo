@@ -36,10 +36,17 @@ const (
 	// GroundTop 是地面上边缘的 y 坐标，也是角色的站立高度。
 	GroundTop = ScreenHeight - GroundHeight
 
-	// FlameSpacing 是熔岩地面上相邻火苗的横向间距（像素）。
-	FlameSpacing = 110.0
-	// FlameFrameTicks 是火苗动画每帧持续的 tick 数，越小跳得越快。
+	// 熔岩地表火苗的动画帧与每帧持续 tick 数。
+	FlameSpacing    = 110.0
 	FlameFrameTicks = 7
+
+	// 熔岩洞的余烬粒子：数量固定，从熔岩表面升起后逐渐淡出。
+	EmberCount   = 35
+	EmberRiseMin = 0.6 // 上升速度范围，单位：像素/tick
+	EmberRiseMax = 1.4
+	EmberSway    = 5.0 // 左右摆动的最大幅度（像素）
+	EmberLifeMin = 150 // 寿命范围（tick），60 tick = 1 秒
+	EmberLifeMax = 280
 
 	// 第一关（分数 < LevelTwoScore）是普通地面，第二关换成熔岩地面；
 	// 达到 ClearScore 分即通关。

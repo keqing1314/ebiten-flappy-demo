@@ -199,6 +199,7 @@ func newTestPlayScene(hearts int) *playScene {
 		player: NewPlayer(60, 75),
 		pipes:  NewPipeField(1, DifficultyNormal),
 		health: NewHealth(hearts),
+		embers: NewEmbers(1),
 	}
 	s.pipes.pipes = nil
 	s.pipes.timer = math.MaxInt
@@ -613,6 +614,41 @@ func TestRunFrameLoops(t *testing.T) {
 	}
 }
 
+func TestEmbersOnlyShowInsideLavaCave(t *testing.T) {
+	e := NewEmbers(1)
+
+	// 第一关和洞口还没进入画面时都不应该绘制余烬。
+	e.Update(ScreenWidth, false)
+	if got := e.visibleCount(); got != 0 {
+		t.Fatalf("第一关不应显示余烬, 实际 %d 个", got)
+	}
+	e.Update(ScreenWidth, true)
+	if got := e.visibleCount(); got != 0 {
+		t.Fatalf("洞口还没进入画面时不应显示余烬, 实际 %d 个", got)
+	}
+
+	// 洞口滑入后，只有熔岩区域里的粒子可见。
+	e.Update(320, true)
+	visible := e.visibleCount()
+	if visible == 0 || visible == EmberCount {
+		t.Fatalf("洞口滑入后应只显示一部分余烬, 实际 %d/%d", visible, EmberCount)
+	}
+
+	// 无论飘多久，所有粒子都必须留在画面内、并始终在地面之上。
+	for i := 0; i < 900; i++ {
+		e.Update(0, true)
+	}
+	for i := range e.parts {
+		p := &e.parts[i]
+		if !p.active {
+			t.Fatalf("粒子 %d 应该在寿命结束后重生", i)
+		}
+		if p.x < 0 || p.x >= ScreenWidth || p.y < 0 || p.y > GroundTop {
+			t.Fatalf("粒子 %d 越界: (%v,%v)", i, p.x, p.y)
+		}
+	}
+}
+
 func TestPlayerShrinkExpires(t *testing.T) {
 	p := NewPlayer(60, 75)
 	p.Shrink(ItemShrinkTicks)
@@ -777,6 +813,7 @@ func newTestItemScene(seed uint64) *playScene {
 		pipes:  NewPipeField(seed, DifficultyNormal),
 		health: NewHealth(MaxHearts),
 		rng:    rand.New(rand.NewPCG(seed, seed>>1)),
+		embers: NewEmbers(seed + 1),
 	}
 }
 

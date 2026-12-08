@@ -15,6 +15,7 @@ type playScene struct {
 	pipes  *PipeField
 	health *Health
 	ground Ground     // 铺满屏幕底部的地面
+	embers *Embers    // 熔岩洞背景里飘动的余烬粒子
 	level  Level      // 当前关卡，决定地面类型
 	rng    *rand.Rand // 道具生成用的随机数发生器
 	ticks  int        // 场景已经运行了多少个 tick，用于制作闪烁动画
@@ -33,6 +34,7 @@ func newPlayScene(g *Game) *playScene {
 		health: NewHealth(MaxHearts),
 		level:  LevelOne,
 		rng:    rand.New(rand.NewPCG(seed+1, seed>>1)),
+		embers: NewEmbers(seed + 2),
 	}
 
 	// 道具规则要参考血条、角色大小等状态，所以由场景告诉管子区域「这根管子要不要带道具」。
@@ -73,6 +75,7 @@ func (s *playScene) Update(g *Game) error {
 	s.level = LevelAt(score)
 	s.ground.SetKind(s.level.GroundKind())
 	s.ground.Update(s.pipes.Speed())
+	s.embers.Update(s.ground.LavaStart(), s.ground.HasLava())
 
 	// 洞口还露在画面里时（过渡期）保持干净：清掉已经进入熔岩区域的障碍物，
 	// 并暂停生成，等完全进入溶洞后再恢复，玩家先看清洞口再面对石钟乳。
@@ -173,6 +176,7 @@ func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 	s.drawClouds(g, screen)
 	// 熔岩区域会从右侧逐渐揭开熔岩洞背景；边界和地面共用同一个 lavaStart。
 	s.ground.DrawCaveBackground(screen, g.assets.Cave)
+	s.embers.Draw(screen)
 	for _, p := range s.pipes.Pipes() {
 		// 熔岩洞里的障碍物换成石钟乳 / 石笋，和背景、地面风格保持一致。
 		if s.ground.KindAt(p.X+PipeWidth/2) == GroundLava {
