@@ -233,9 +233,11 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 主角的 14 张飞行帧 `images/player/feibi_fly0.png` ~ `images/player/feibi_fly13.png` 与 14 张奔跑帧
 `images/player/feibi_run0.png` ~ `images/player/feibi_run13.png`，分别取自 `source/feibi_fly_sheet.png`
 和 `source/feibi_run_sheet.png`，抠图后统一缩放到 77x75 作为运行时版本。
+熔岩洞背景 `images/background/cave_bg.png` 来自一张 AI 概念图：裁掉地面以下的部分后
+缩放到 640x320 并整体压暗，高清版本见 `source/cave_bg.png`。
 两张地面贴图 `images/environment/ground_normal.png` / `images/environment/ground_lava.png`、
-熔岩洞背景 `images/background/cave_bg.png`、石钟乳 `images/environment/stalactite_tip.png`
-（石钟乳和石笋共用这一张）、焦黑过渡带 `images/environment/lava_edge.png`、路牌 `images/environment/signpost.png`、
+石钟乳 `images/environment/stalactite_tip.png`（石钟乳和石笋共用这一张）、
+焦黑过渡带 `images/environment/lava_edge.png`、路牌 `images/environment/signpost.png`、
 3 帧火苗 `images/environment/lava_flame0~2.png` 和云朵 `images/background/cloud0~1.png`
 都由 `tools/gen_ground.py` 直接生成（无需任何外部素材）。
 修改脚本里的配色后运行 `py -3 tools/gen_ground.py` 即可重新生成（需要 Pillow）。

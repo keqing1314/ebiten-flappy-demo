@@ -50,8 +50,8 @@ type Assets struct {
 	GroundNormal *ebiten.Image // 普通地面
 	GroundLava   *ebiten.Image // 熔岩地面
 
-	// 熔岩洞的场景资源（同样由 tools/gen_ground.py 生成）。
-	Cave          *ebiten.Image   // 洞窟背景，640x360，带洞顶和背景石钟乳
+	// 熔岩洞的场景资源。背景来自一张 AI 概念图，其余由 tools/gen_ground.py 生成。
+	Cave          *ebiten.Image   // 洞窟背景，640x320，只覆盖地面上方的画面
 	StalactiteTip *ebiten.Image   // 石钟乳贴图，41x120，下半截垂直翻转后当石笋用
 	LavaEdge      *ebiten.Image   // 普通地面与熔岩地面的焦黑过渡带，44x40
 	Signpost      *ebiten.Image   // 指向第二关的路牌，84x104

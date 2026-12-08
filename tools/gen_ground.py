@@ -3,7 +3,6 @@
 不需要任何外部素材：
 - 普通地面：草地、泥土和石子（80x40）；
 - 熔岩地面：深色岩石和橙色裂纹（80x40）；
-- 熔岩洞背景：洞顶、背景石钟乳与洞壁（640x360）；
 - 石钟乳：一张尖端贴图（41x120），纵向拉伸填满洞顶到空隙的距离，翻转过来就是石笋；
 - 火苗：熔岩地表上跳动的 3 帧小火苗（14x22）；
 - 焦黑过渡带：普通地面和熔岩地面的交界（44x40）；
@@ -141,108 +140,6 @@ for x, y in (
     d.point((x, y), fill=ember)
 
 lava.save(ENV_DIR / "ground_lava.png")
-
-# ---------- 熔岩洞背景（640x360） ----------
-# 洞顶用「起伏的岩层曲线 + 曲线上的悬挂峰」拼成一体，峰顶和岩层是同一条多边形，
-# 所以看起来是从洞顶长出来的，而不是悬浮的三角形。
-CAVE_W, CAVE_H = 640, 360
-cave = Image.new("RGBA", (CAVE_W, CAVE_H), (0, 0, 0, 255))
-d = ImageDraw.Draw(cave)
-
-
-def wavy(y0, amp, phase, step=2, x0=0, x1=CAVE_W):
-    """沿 x 生成一条有多个频率叠加的起伏曲线。"""
-    pts = []
-    for x in range(x0, x1 + 1, step):
-        y = (y0
-             + amp * math.sin(x / 63.0 + phase)
-             + amp * 0.5 * math.sin(x / 27.0 + phase * 2.1)
-             + amp * 0.2 * math.sin(x / 11.0 + phase * 3.3))
-        pts.append([x, y])
-    return pts
-
-
-def add_spikes(pts, spikes):
-    """在曲线上按 (中心 x, 下垂深度, 半宽) 加出钟乳状的凸起。"""
-    for x0, depth, half in spikes:
-        for p in pts:
-            u = (p[0] - x0) / half
-            if -1 <= u <= 1:
-                p[1] += depth * (1 - abs(u) ** 1.25) * (0.55 + 0.45 * (1 - abs(u)))
-
-
-# 深色渐变底：越靠近地面越暖
-for y in range(CAVE_H):
-    t = y / (CAVE_H - 1)
-    d.line([(0, y), (CAVE_W - 1, y)],
-           fill=(int(13 + 24 * t), int(9 + 11 * t), int(11 + 10 * t), 255))
-
-# 远景岩层
-far = wavy(44, 18, 0.4)
-add_spikes(far, [(52, 30, 19), (128, 46, 22), (232, 24, 16), (318, 54, 24),
-                 (404, 30, 18), (492, 42, 21), (572, 26, 17), (620, 38, 20)])
-d.polygon(far + [[CAVE_W, 0], [0, 0]], fill=(22, 13, 15, 255))
-
-# 中景岩层：背景石钟乳直接并进多边形
-mid = wavy(80, 14, 1.9)
-add_spikes(mid, [(44, 70, 18), (104, 38, 15), (188, 86, 20), (268, 42, 16),
-                 (348, 72, 19), (438, 44, 15), (512, 90, 21), (592, 50, 17)])
-d.polygon(mid + [[CAVE_W, 0], [0, 0]], fill=(31, 19, 21, 255))
-d.line([(p[0], p[1] + 1) for p in mid], fill=(56, 32, 28, 255), width=1)
-
-# 近景洞顶檐口：最暗，压出岩层厚度
-lip = wavy(20, 6, 4.2)
-add_spikes(lip, [(88, 28, 15), (198, 18, 12), (316, 32, 16), (430, 16, 12),
-                 (516, 24, 14), (596, 14, 11)])
-d.polygon(lip + [[CAVE_W, 0], [0, 0]], fill=(15, 9, 11, 255))
-
-# 两侧洞壁：用平滑曲线而不是直线，避免生硬的几何感
-left_wall = [[0, 0]]
-for y in range(0, CAVE_H + 1, 4):
-    x = 34 + 22 * math.sin(y / 47.0 + 0.8) + 12 * math.sin(y / 19.0 + 2.2)
-    left_wall.append([max(0.0, x), y])
-left_wall.append([0, CAVE_H])
-d.polygon(left_wall, fill=(25, 15, 17, 255))
-
-right_wall = [[CAVE_W, 0]]
-for y in range(0, CAVE_H + 1, 4):
-    x = CAVE_W - 30 - 20 * math.sin(y / 41.0 + 2.4) - 14 * math.sin(y / 23.0 + 0.6)
-    right_wall.append([min(float(CAVE_W), x), y])
-right_wall.append([CAVE_W, CAVE_H])
-d.polygon(right_wall, fill=(25, 15, 17, 255))
-
-# 洞壁靠近熔岩的一侧亮一点，暗示地面光源
-d.line([(p[0] + 3, p[1]) for p in left_wall[1:-1]], fill=(46, 26, 24, 255), width=2)
-d.line([(p[0] - 3, p[1]) for p in right_wall[1:-1]], fill=(46, 26, 24, 255), width=2)
-
-# 雾化：远处压暗，让洞顶和洞壁有纵深
-fog = Image.new("RGBA", (CAVE_W, CAVE_H), (0, 0, 0, 0))
-fd = ImageDraw.Draw(fog)
-for y in range(CAVE_H):
-    a = int(90 * max(0.0, 1 - y / 220.0))
-    fd.line([(0, y), (CAVE_W - 1, y)], fill=(14, 9, 11, a))
-cave = Image.alpha_composite(cave, fog)
-
-# 地面附近的熔岩反光：逐行渐变，越往上越淡，避免出现一条生硬的分界
-glow = Image.new("RGBA", (CAVE_W, CAVE_H), (0, 0, 0, 0))
-gd = ImageDraw.Draw(glow)
-for y in range(190, CAVE_H):
-    t = (y - 190) / (CAVE_H - 1 - 190)
-    gd.line([(0, y), (CAVE_W - 1, y)], fill=(255, 96, 12, int(66 * t * t)))
-cave = Image.alpha_composite(cave, glow)
-d = ImageDraw.Draw(cave)
-
-# 极暗的洞壁裂纹与飘散的余烬
-for pts in ([(14, 120), (22, 168), (18, 214)], [(626, 132), (616, 176), (622, 226)]):
-    d.line(pts, fill=(74, 34, 20, 255), width=1)
-for x, y in ((96, 250), (172, 208), (262, 272), (312, 188), (382, 244), (472, 202),
-             (540, 262), (582, 158), (142, 132), (450, 112), (352, 92), (84, 182)):
-    d.point((x, y), fill=(255, 170, 60, 200))
-
-# 洞口不留透明遮罩：贴图整块不透明，滑入时的起伏边缘由 Go 侧按横条错位绘制，
-# 这样完全进入洞穴后整块贴在屏幕上，不会残留洞口接缝。
-
-cave.save(BG_DIR / "cave_bg.png")
 
 # ---------- 石钟乳：一张贴图，纵向拉伸填满洞顶到空隙的距离 ----------
 SPIKE_W = 41
@@ -409,4 +306,4 @@ for x, y in ((11, 12), (11, 24), (67, 12), (67, 24)):
     d.point((x, y), fill=(60, 40, 20, 255))
 sign.save(ENV_DIR / "signpost.png")
 
-print(f"已生成地面、洞窟背景、石钟乳、火苗、过渡带、路牌和云朵到 {BG_DIR} 与 {ENV_DIR}")
+print(f"已生成地面、石钟乳、火苗、过渡带、路牌和云朵到 {BG_DIR} 与 {ENV_DIR}")
