@@ -81,26 +81,27 @@ func TestPipeFieldSpawn(t *testing.T) {
 	}
 }
 
-func TestPipeFieldSpawnInterval(t *testing.T) {
+func TestPipeFieldSpawnSpacing(t *testing.T) {
 	f := NewPipeField(1, DifficultyNormal)
 
-	// 关掉计分干扰：这里只关心生成节奏。
-	for i := 0; i < PipeInterval-1; i++ {
+	// 生成节奏现在看的是「相邻管子的横向间距」（像素），不再是固定 tick 数。
+	for i := 0; i < 400 && len(f.Pipes()) < 2; i++ {
 		f.Update(0)
 	}
-	if n := len(f.Pipes()); n != 1 {
-		t.Fatalf("%d 个 tick 后应有 1 根管子, 实际 %d", PipeInterval-1, n)
+	if n := len(f.Pipes()); n != 2 {
+		t.Fatalf("应当生成 2 根管子, 实际 %d", n)
 	}
 
-	f.Update(0)
-	if n := len(f.Pipes()); n != 2 {
-		t.Fatalf("%d 个 tick 后应有 2 根管子, 实际 %d", PipeInterval, n)
+	// 第二根刚生成时，第一根应该正好左移了 RandomPipeSpacing（允许一 tick 的过冲）。
+	moved := float64(ScreenWidth) - f.Pipes()[0].X
+	if math.Abs(moved-RandomPipeSpacing) > ScrollSpeed*2 {
+		t.Fatalf("相邻管子间距 %.1f, 期望约 %.1f", moved, RandomPipeSpacing)
 	}
 }
 
 func TestPipeFieldScoresOncePerPipe(t *testing.T) {
 	f := NewPipeField(7, DifficultyNormal)
-	f.timer = math.MaxInt // 关掉自动生成, 只留下开局那根管子
+	f.autoSpawn = false // 关掉自动生成, 只留下开局那根管子
 
 	for i := 0; i < 1000; i++ {
 		f.Update(PlayerX)
@@ -198,11 +199,14 @@ func newTestPlayScene(hearts int) *playScene {
 	s := &playScene{
 		player: NewPlayer(60, 75),
 		pipes:  NewPipeField(1, DifficultyNormal),
+		rubble: NewRubbleField(),
+		lava:   newLavaRise(),
 		health: NewHealth(hearts),
 		embers: NewEmbers(1),
+		tuning: TuningFor(DifficultyNormal),
 	}
 	s.pipes.pipes = nil
-	s.pipes.timer = math.MaxInt
+	s.pipes.autoSpawn = false
 	return s
 }
 
@@ -286,7 +290,7 @@ func TestPlayerGroundedFollowsContact(t *testing.T) {
 
 func TestPlaySceneLavaGroundDrainsHeartsThenGameOver(t *testing.T) {
 	s := newTestPlayScene(3)
-	s.pipes.score = LevelTwoScore // 进入第二关，地面变成熔岩
+	s.enterAct(&Act{Ground: GroundLava}) // 地面变成熔岩
 	g := newTestGame()
 
 	// 一直站在熔岩地面上，无敌时间保证每 InvulnTicks 才扣一次血，最终耗尽。
@@ -307,11 +311,10 @@ func TestPlaySceneLavaGroundDrainsHeartsThenGameOver(t *testing.T) {
 	}
 }
 
-func TestPlaySceneClearsAtClearScore(t *testing.T) {
+func TestPlaySceneClearsWhenScriptDone(t *testing.T) {
 	s := newTestPlayScene(1)
-	s.pipes.score = ClearScore - 1
-	// 放一根已经在角色身后、尚未计分的管子：本 tick 记 1 分，正好达到通关分数。
-	s.pipes.pipes = []*Pipe{{X: 0, GapY: 100}}
+	// 剧本已经播完：本 tick 应当直接进入通关画面。
+	s.director = &Director{finished: true}
 	g := newTestGame()
 
 	if err := s.Update(g); err != nil {
@@ -320,13 +323,10 @@ func TestPlaySceneClearsAtClearScore(t *testing.T) {
 
 	scene, ok := g.scene.(*gameOverScene)
 	if !ok {
-		t.Fatalf("达到通关分数后应当进入通关画面, 实际场景类型 %T", g.scene)
+		t.Fatalf("剧本播完后应当进入通关画面, 实际场景类型 %T", g.scene)
 	}
 	if !scene.cleared {
 		t.Fatal("通关画面的 cleared 标记应当为 true")
-	}
-	if got := s.pipes.Score(); got != ClearScore {
-		t.Fatalf("通关时分数 %d, 期望 %d", got, ClearScore)
 	}
 }
 
@@ -364,12 +364,12 @@ func TestGroundLavaTransitionScrollsIn(t *testing.T) {
 
 func TestPlaySceneLavaTransitionStartsAhead(t *testing.T) {
 	s := newTestPlayScene(3)
-	s.pipes.score = LevelTwoScore
+	s.enterAct(&Act{Name: "ACT 3", Ground: GroundLava})
 	if err := s.Update(newTestGame()); err != nil {
 		t.Fatal(err)
 	}
 
-	// 刚进入第二关时熔岩还在屏幕右侧，角色脚下仍是普通地面，不会立刻受伤。
+	// 刚进入熔岩幕时熔岩还在屏幕右侧，角色脚下仍是普通地面，不会立刻受伤。
 	body := s.player.Rect()
 	if got := s.ground.KindAt(body.X + body.W/2); got != GroundNormal {
 		t.Fatalf("刚进入第二关时角色脚下应为普通地面, 实际 %v", got)
@@ -387,7 +387,7 @@ func TestPipeFieldSpawnPause(t *testing.T) {
 	f.pipes = nil
 
 	f.SetSpawning(false)
-	for i := 0; i < PipeInterval*3; i++ {
+	for i := 0; i < 400; i++ {
 		f.Update(PlayerX)
 	}
 	if got := len(f.Pipes()); got != 0 {
@@ -414,7 +414,7 @@ func TestPipeFieldTrimFrom(t *testing.T) {
 
 func TestPlaySceneKeepsCaveMouthClear(t *testing.T) {
 	s := newTestPlayScene(3)
-	s.pipes.score = LevelTwoScore
+	s.enterAct(&Act{Name: "ACT 3", Ground: GroundLava})
 	// 过渡期刚开始时，正好有一根管子停在屏幕右边缘（也就是洞口位置）。
 	s.pipes.pipes = []*Pipe{{X: ScreenWidth, GapY: 100}}
 
@@ -436,30 +436,6 @@ func TestPlaySceneKeepsCaveMouthClear(t *testing.T) {
 	}
 	if s.ground.Transitioning() {
 		t.Fatal("过渡期应当已经结束")
-	}
-}
-
-func TestLevelAtScore(t *testing.T) {
-	tests := []struct {
-		score int
-		want  Level
-	}{
-		{0, LevelOne},
-		{LevelTwoScore - 1, LevelOne},
-		{LevelTwoScore, LevelTwo},
-		{ClearScore - 1, LevelTwo},
-	}
-	for _, tt := range tests {
-		if got := LevelAt(tt.score); got != tt.want {
-			t.Errorf("LevelAt(%d) = %v, 期望 %v", tt.score, got, tt.want)
-		}
-	}
-
-	if LevelOne.GroundKind() != GroundNormal {
-		t.Fatal("第一关应当使用普通地面")
-	}
-	if LevelTwo.GroundKind() != GroundLava {
-		t.Fatal("第二关应当使用熔岩地面")
 	}
 }
 
@@ -737,7 +713,7 @@ func TestPipeFieldCarriesAndCollectsItems(t *testing.T) {
 // newItemPickupScene 创建一个角色正踩在道具上的场景，用来测试「拾取 → 生效」的整条链路。
 func newItemPickupScene(kind ItemKind) *playScene {
 	s := newTestPlayScene(MaxHearts)
-	s.pipes.timer = math.MaxInt
+	s.pipes.autoSpawn = false
 	s.pipes.pipes = []*Pipe{{
 		X:    ScreenWidth, // 管子本体远离角色，不会产生碰撞干扰
 		GapY: 100,         // 空隙 100~250，正好包住角色
@@ -811,9 +787,12 @@ func newTestItemScene(seed uint64) *playScene {
 	return &playScene{
 		player: NewPlayer(60, 75),
 		pipes:  NewPipeField(seed, DifficultyNormal),
+		rubble: NewRubbleField(),
+		lava:   newLavaRise(),
 		health: NewHealth(MaxHearts),
 		rng:    rand.New(rand.NewPCG(seed, seed>>1)),
 		embers: NewEmbers(seed + 1),
+		tuning: TuningFor(DifficultyNormal),
 	}
 }
 
@@ -1167,7 +1146,7 @@ func TestGameOverMenuLayout(t *testing.T) {
 }
 
 func TestGameOverMenuConfirm(t *testing.T) {
-	s := newGameOverScene(newTestPlayScene(1))
+	s := newGameOverScene(newTestPlayScene(1), CauseCrash)
 	if s.selected != gameOverRestart {
 		t.Fatalf("默认应高亮重新开始, 实际 %v", s.selected)
 	}
@@ -1191,7 +1170,7 @@ func TestGameOverMenuConfirm(t *testing.T) {
 }
 
 func TestGameOverMenuQuit(t *testing.T) {
-	s := newGameOverScene(newTestPlayScene(1))
+	s := newGameOverScene(newTestPlayScene(1), CauseCrash)
 	s.ticks = restartDelay
 	g := newTestGame()
 	g.scene = s
@@ -1243,7 +1222,7 @@ func TestScrollSpeedRampsLogarithmically(t *testing.T) {
 
 func TestPipeFieldSpeedsUpOverTime(t *testing.T) {
 	f := NewPipeField(11, DifficultyNormal)
-	f.timer = math.MaxInt
+	f.autoSpawn = false
 
 	pipe := f.Pipes()[0]
 	f.Update(0)
@@ -1267,7 +1246,7 @@ func TestPipeFieldSpeedsUpOverTime(t *testing.T) {
 
 func TestPipeFieldCollides(t *testing.T) {
 	f := NewPipeField(3, DifficultyNormal)
-	f.timer = math.MaxInt
+	f.autoSpawn = false
 	p := f.Pipes()[0]
 
 	tests := []struct {
@@ -1286,5 +1265,210 @@ func TestPipeFieldCollides(t *testing.T) {
 		if got := f.Collides(tt.body); got != tt.want {
 			t.Errorf("%s: Collides() = %v, 期望 %v", tt.name, got, tt.want)
 		}
+	}
+}
+
+func TestScriptValid(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		d    Difficulty
+	}{
+		{"普通", DifficultyNormal},
+		{"困难", DifficultyHard},
+	} {
+		if err := validateScript(gameScript, TuningFor(tt.d)); err != nil {
+			t.Errorf("%s难度剧本不合法: %v", tt.name, err)
+		}
+	}
+}
+
+func TestScriptPlaysThrough(t *testing.T) {
+	s := newTestPlayScene(1)
+	s.director = newDirector(gameScript)
+	s.director.Start(s)
+
+	seen := map[string]bool{}
+	for i := 0; i < 30000 && !s.director.Done(); i++ {
+		s.pipes.Update(PlayerX)
+		s.director.Update(s)
+		s.ground.Update(s.pipes.Speed())
+		s.lava.Update()
+		seen[s.director.ActName()] = true
+	}
+	if !s.director.Done() {
+		t.Fatalf("剧本 30000 tick 内没有播完, 当前 %s", s.director.ActName())
+	}
+
+	// 让已经排出的管子全部飞过角色，分数应当等于剧本里的管子总数。
+	for i := 0; i < 2000 && len(s.pipes.Pipes()) > 0; i++ {
+		s.pipes.Update(PlayerX)
+	}
+
+	if got, want := s.pipes.Score(), scriptPipeCount(gameScript); got != want {
+		t.Fatalf("通关分数 %d, 期望剧本里的 %d 根管子", got, want)
+	}
+	if len(s.pipes.Pipes()) != 0 {
+		t.Fatalf("结束后不应残留管子, 实际 %d 根", len(s.pipes.Pipes()))
+	}
+	if len(seen) != len(gameScript) {
+		t.Fatalf("应当经过全部 %d 幕, 实际 %d 幕", len(gameScript), len(seen))
+	}
+}
+
+func scriptPipeCount(acts []Act) int {
+	n := 0
+	for _, a := range acts {
+		for _, b := range a.Beats {
+			if b.Pattern == nil {
+				continue
+			}
+			reps := b.Repeats
+			if reps <= 0 {
+				reps = 1
+			}
+			n += len(b.Pattern.Pipes) * reps
+		}
+	}
+	return n
+}
+
+func TestPipeFieldQueuesPattern(t *testing.T) {
+	f := newPipeField(1, DifficultyNormal)
+	f.Queue(patternWarmup, TuningFor(DifficultyNormal), 1)
+
+	// 队列空了就说明这一组管子全部排出去了。
+	seen := map[*Pipe]bool{}
+	spawned := 0
+	lastTwo := make([]*Pipe, 0, 2)
+	for i := 0; i < 600 && !f.CanQueue(); i++ {
+		f.Update(0)
+		for _, p := range f.Pipes() {
+			if seen[p] {
+				continue
+			}
+			seen[p] = true
+			spawned++
+			lastTwo = append(lastTwo, p)
+		}
+	}
+
+	if !f.CanQueue() {
+		t.Fatal("队列应当已经排空")
+	}
+	if spawned != len(patternWarmup.Pipes) {
+		t.Fatalf("应当排出 %d 根管子, 实际 %d", len(patternWarmup.Pipes), spawned)
+	}
+
+	for i, p := range lastTwo {
+		if math.Abs(p.GapSize-170) > 1e-9 {
+			t.Fatalf("第 %d 根缝隙高度 %v, 期望 170", i, p.GapSize)
+		}
+	}
+	if n := len(lastTwo); n >= 2 {
+		if got := math.Abs(lastTwo[n-2].X - lastTwo[n-1].X); math.Abs(got-340) > ScrollSpeed*2 {
+			t.Fatalf("相邻两根的间距 %.1f, 期望约 340", got)
+		}
+	}
+}
+
+func TestPipeWaveMovesGap(t *testing.T) {
+	p := &Pipe{X: 600, GapSize: 160, baseGapY: 80, GapY: 80, WaveAmp: 20, WaveLen: 200}
+	start := p.GapY
+	moved := false
+	for i := 0; i < 100; i++ {
+		p.UpdateWave(4)
+		if math.Abs(p.GapY-start) > 1 {
+			moved = true
+		}
+		if p.GapY < p.baseGapY-p.WaveAmp-1e-9 || p.GapY > p.baseGapY+p.WaveAmp+1e-9 {
+			t.Fatalf("摇摆越界, GapY = %v", p.GapY)
+		}
+	}
+	if !moved {
+		t.Fatal("摇摆的管子空隙应当移动")
+	}
+}
+
+func TestPipeFieldSubmergedPipesDoNotCollide(t *testing.T) {
+	f := newPipeField(1, DifficultyNormal)
+	f.pipes = []*Pipe{{X: 100, GapY: 100, GapSize: 150}}
+	body := Rect{X: 101, Y: 260, W: 10, H: 10}
+
+	if !f.Collides(body) {
+		t.Fatal("没有熔岩时下半根管子应当参与碰撞")
+	}
+	f.SetSubmergedY(250)
+	if f.Collides(body) {
+		t.Fatal("被熔岩淹没的管身不应再参与碰撞")
+	}
+}
+
+func TestDirectorCheckpoint(t *testing.T) {
+	d := newDirector(gameScript)
+	s := newTestPlayScene(1)
+	d.Start(s)
+
+	if _, ok := d.Checkpoint(); ok {
+		t.Fatal("第一幕不应该有检查点，死了就从头开始")
+	}
+
+	d.act = 2
+	act, ok := d.Checkpoint()
+	if !ok || act != 2 {
+		t.Fatalf("第三幕应当可以从第三幕重开, 实际 act=%d ok=%v", act, ok)
+	}
+	if got, want := d.BaseScore(), 29; got != want {
+		t.Fatalf("第三幕的起始分 %d, 期望前两幕的 %d 根管子", got, want)
+	}
+}
+
+func TestLavaFloorKeepsGapOpen(t *testing.T) {
+	s := newTestPlayScene(1)
+	s.pipes.pipes = []*Pipe{{X: ScreenWidth, GapY: 100, GapSize: 140}}
+
+	s.lava.Activate()
+	s.lava.SetTarget(150, 1) // 想一口气涨到 150
+
+	for i := 0; i < 600; i++ {
+		floor := LavaRiseMinTop
+		if b := s.pipes.NextGapBottom(s.player.X); b < ScreenHeight {
+			if v := b + LavaGapClearance; v > floor {
+				floor = v
+			}
+		}
+		s.lava.SetFloor(floor)
+		s.lava.Update()
+	}
+
+	gapBottom := 100.0 + 140.0
+	if got := s.lava.Surface(); got < gapBottom+LavaGapClearance-1e-9 {
+		t.Fatalf("熔岩面 %.1f 淹没了还需要穿越的缝隙 (下边缘 %.1f)", got, gapBottom)
+	}
+}
+
+func TestHealthBurnBypassesShieldAndCools(t *testing.T) {
+	h := NewHealth(3)
+	h.AddShield(MaxShield)
+
+	if !h.Burn() {
+		t.Fatal("首次灼烧应当生效")
+	}
+	if got := h.ShieldCharges(); got != MaxShield {
+		t.Fatalf("灼烧不应消耗护盾, 剩余 %d", got)
+	}
+	if got := h.HalfHearts(); got != 3*HalfHeartsPerHeart-LavaBurnDamage {
+		t.Fatalf("灼烧后剩余 %d 颗半心", got)
+	}
+	if h.Burn() {
+		t.Fatal("灼烧冷却期内不应再次生效")
+	}
+	for i := 0; i < LavaBurnTicks; i++ {
+		h.Update()
+	}
+	if !h.Burn() {
+		t.Fatal("冷却结束后应当可以再次灼烧")
+	}
+	if !h.Burning() {
+		t.Fatal("灼烧后应当处于 Burning 状态")
 	}
 }

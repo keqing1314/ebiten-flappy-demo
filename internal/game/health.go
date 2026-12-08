@@ -14,6 +14,7 @@ type Health struct {
 	maxHearts  int // 血量上限（单位：颗心）
 	invuln     int // 剩余的无敌时间（tick），0 表示可以被再次伤害
 	shield     int // 头盔提供的剩余免疫次数
+	burn       int // 灼烧伤害的冷却（tick），与撞击无敌分开计算
 }
 
 // NewHealth 创建满血状态。
@@ -26,7 +27,27 @@ func (h *Health) Update() {
 	if h.invuln > 0 {
 		h.invuln--
 	}
+	if h.burn > 0 {
+		h.burn--
+	}
 }
+
+// Burn 处理一次熔岩灼烧。
+//
+// 与 Hurt 的区别：
+//   - 冷却很短（LavaBurnTicks），因为熔岩是持续存在的危险，不是一次性碰撞；
+//   - 不消耗护盾，头盔只挡撞击。
+func (h *Health) Burn() bool {
+	if h.burn > 0 || h.Dead() {
+		return false
+	}
+	h.burn = LavaBurnTicks
+	h.halfHearts -= LavaBurnDamage
+	return true
+}
+
+// Burning 报告是否刚刚被灼烧过（用于闪烁提示）。
+func (h *Health) Burning() bool { return h.burn > 0 }
 
 // Hurt 处理一次碰撞：有护盾时消耗一层护盾，否则扣半颗心。
 // 处于无敌时间中或已经死亡时返回 false，表示这次碰撞没有生效。

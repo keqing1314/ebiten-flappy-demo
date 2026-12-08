@@ -41,6 +41,13 @@ func (g *Ground) SetKind(kind GroundKind) {
 	}
 }
 
+// JumpToKind 直接切换到某种地面，跳过滑入动画。
+// 检查点重开、或者需要让玩家立刻站位到熔岩地面时使用。
+func (g *Ground) JumpToKind(kind GroundKind) {
+	g.lavaOn = kind == GroundLava
+	g.lavaStart = 0
+}
+
 // KindAt 返回屏幕 x 处的地面类型。
 func (g *Ground) KindAt(x float64) GroundKind {
 	if g.lavaOn && x >= g.lavaStart {
@@ -162,25 +169,39 @@ func (g *Ground) drawFlames(dst *ebiten.Image, frames []*ebiten.Image) {
 	if !g.lavaOn || len(frames) == 0 {
 		return
 	}
+	drawFlamesAt(dst, frames, GroundTop, math.Max(g.lavaStart, 0), g.offset, g.ticks)
+}
 
-	lavaFrom := math.Max(g.lavaStart, 0)
-	start := -math.Mod(g.offset, FlameSpacing)
+// drawFlamesAt 在 surfaceY 处铺一排跳动的火苗，只绘制中心在 fromX 右侧的部分。
+// 地面和上涨的熔岩共用这套绘制，区别只是表面高度不同。
+func drawFlamesAt(dst *ebiten.Image, frames []*ebiten.Image, surfaceY, fromX, offset float64, ticks int) {
+	if len(frames) == 0 {
+		return
+	}
+
+	start := -math.Mod(offset, FlameSpacing)
 	for i, x := 0, start; x < ScreenWidth; x, i = x+FlameSpacing, i+1 {
-		frame := frames[(g.ticks/FlameFrameTicks+i)%len(frames)]
+		frame := frames[(ticks/FlameFrameTicks+i)%len(frames)]
 		b := frame.Bounds()
 		w, h := float64(b.Dx()), float64(b.Dy())
-		if x+w/2 < lavaFrom {
+		if x+w/2 < fromX {
 			continue
 		}
 
 		// 上下轻微浮动，让火苗有「跳动」的感觉。
-		bob := math.Sin(float64(g.ticks)/9+float64(i)*1.3) * 1.5
-		drawSprite(dst, frame, x, GroundTop-h+2+bob)
+		bob := math.Sin(float64(ticks)/9+float64(i)*1.3) * 1.5
+		drawSprite(dst, frame, x, surfaceY-h+2+bob)
 	}
 }
 
-// drawGroundTiles 把 tile 从屏幕左边缘开始平铺，图案与全局 offset 对齐。
+// drawGroundTiles 把 tile 从屏幕左边缘开始平铺在屏幕底部，图案与全局 offset 对齐。
 func drawGroundTiles(dst, tile *ebiten.Image, offset float64) {
+	drawGroundTilesAt(dst, tile, GroundTop, offset)
+}
+
+// drawGroundTilesAt 把 tile 从左边缘平铺一整行，y 是这一行的顶部。
+// 上涨的熔岩需要从任意高度开始平铺，所以把它单独抽出来。
+func drawGroundTilesAt(dst, tile *ebiten.Image, y, offset float64) {
 	b := tile.Bounds()
 	tileW := float64(b.Dx())
 	if tileW <= 0 {
@@ -189,7 +210,7 @@ func drawGroundTiles(dst, tile *ebiten.Image, offset float64) {
 
 	start := -math.Mod(offset, tileW)
 	for x := start; x < ScreenWidth; x += tileW {
-		drawSprite(dst, tile, x, GroundTop)
+		drawSprite(dst, tile, x, y)
 	}
 }
 

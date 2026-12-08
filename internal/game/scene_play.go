@@ -2,43 +2,99 @@ package game
 
 import (
 	"image/color"
+	"math"
 	"math/rand/v2"
 	"strconv"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
+	"github.com/hajimehoshi/ebiten/v2/vector"
 )
 
-// playScene 是真正的游戏画面：菲比、管子、道具、分数、血条都在这里。
+// playScene 是真正的游戏画面：菲比、管子、飞石、熔岩、道具、分数、血条都在这里。
 type playScene struct {
 	player *Player
 	pipes  *PipeField
+	rubble *RubbleField
+	lava   *LavaRise
 	health *Health
 	ground Ground     // 铺满屏幕底部的地面
 	embers *Embers    // 熔岩洞背景里飘动的余烬粒子
-	level  Level      // 当前关卡，决定地面类型
 	rng    *rand.Rand // 道具生成用的随机数发生器
 	ticks  int        // 场景已经运行了多少个 tick，用于制作闪烁动画
+
+	// director 决定这一局什么时候排哪一组管子、什么时候换地面。
+	director *Director
+	// tuning 是当前难度的模式缩放（剧本本身与难度无关）。
+	tuning Tuning
+	// darkness 是熔岩洞的压暗程度（0~1），进场时逐渐加深。
+	darkness float64
 }
 
 // newPlayScene 开始新的一局。
 func newPlayScene(g *Game) *playScene {
 	size := g.assets.Player.Bounds()
 
-	// 用当前时间当随机种子，每一局管子的位置、掉落的道具都不一样。
+	// 用当前时间当随机种子，每一局的道具、管子位置都不一样。
 	seed := uint64(time.Now().UnixNano())
 
 	s := &playScene{
-		player: NewPlayer(float64(size.Dx()), float64(size.Dy())),
-		pipes:  NewPipeField(seed, g.difficulty),
-		health: NewHealth(MaxHearts),
-		level:  LevelOne,
-		rng:    rand.New(rand.NewPCG(seed+1, seed>>1)),
-		embers: NewEmbers(seed + 2),
+		player:   NewPlayer(float64(size.Dx()), float64(size.Dy())),
+		pipes:    newPipeField(seed, g.difficulty),
+		rubble:   NewRubbleField(),
+		lava:     newLavaRise(),
+		health:   NewHealth(MaxHearts),
+		rng:      rand.New(rand.NewPCG(seed+1, seed>>1)),
+		embers:   NewEmbers(seed + 2),
+		tuning:   TuningFor(g.difficulty),
+		director: newDirector(gameScript),
 	}
 
 	// 道具规则要参考血条、角色大小等状态，所以由场景告诉管子区域「这根管子要不要带道具」。
 	s.pipes.spawnItem = s.pickItem
+	// 飞石在管子生成时顺带投放，位置相对管子计算。
+	s.pipes.spawnRubble = s.rubble.Spawn
+	s.director.Start(s)
+	return s
+}
+
+// enterAct 应用一幕的整体状态：换地面、跑幕级事件。
+func (s *playScene) enterAct(a *Act) {
+	s.ground.SetKind(a.Ground)
+	if a.Enter != nil {
+		a.Enter(s)
+	}
+}
+
+// actName 返回当前幕的名字，供 HUD 显示。
+func (s *playScene) actName() string {
+	if s.director == nil {
+		return ""
+	}
+	return s.director.ActName()
+}
+
+// checkpointAct 返回可以从哪一幕重开，以及是否存在这样的幕。
+func (s *playScene) checkpointAct() (int, bool) {
+	if s.director == nil {
+		return 0, false
+	}
+	return s.director.Checkpoint()
+}
+
+// newPlaySceneFrom 从某一幕的第一拍开始新的一局（检查点重开）。
+func newPlaySceneFrom(g *Game, act int) *playScene {
+	s := newPlayScene(g)
+	if act <= 0 || act >= len(gameScript) || s.director == nil {
+		return s
+	}
+
+	s.director.StartAct(s, act)
+	// 检查点重开不该再播一遍洞口滑入动画。
+	s.ground.JumpToKind(gameScript[act].Ground)
+	// 分数退回本幕开头，避免「从中间重开反而分数更高」。
+	s.pipes.score = s.director.BaseScore()
+	s.rubble.Clear()
 	return s
 }
 
@@ -63,30 +119,43 @@ func (s *playScene) Update(g *Game) error {
 		g.sfx.Score()
 	}
 
-	// 达到通关分数，立刻进入通关画面。
-	if score >= ClearScore {
-		g.recordBest(score)
-		g.switchTo(newClearScene(s))
-		return nil
+	// 3. 导演决定这一拍要不要排新管子、要不要换幕。
+	if s.director != nil {
+		s.director.Update(s)
 	}
 
-	// 关卡由分数决定：第一关普通地面，第二关熔岩地面。
-	// 地面始终以同一速度连续滚动，切换关卡时不会出现缺口。
-	s.level = LevelAt(score)
-	s.ground.SetKind(s.level.GroundKind())
-	s.ground.Update(s.pipes.Speed())
-	s.embers.Update(s.ground.LavaStart(), s.ground.HasLava())
+	speed := s.pipes.Speed()
+	s.ground.Update(speed)
+	s.rubble.Update(speed)
 
-	// 洞口还露在画面里时（过渡期）保持干净：清掉已经进入熔岩区域的障碍物，
-	// 并暂停生成，等完全进入溶洞后再恢复，玩家先看清洞口再面对石钟乳。
+	// 4. 熔岩的安全下限：不许淹没玩家还需要穿过的缝隙。
+	//    这个约束让「熔岩什么时候能涨、能涨多高」随局面自动成立，不需要人工校验每一拍。
+	if s.lava.Active() {
+		floor := LavaRiseMinTop
+		if bottom := s.pipes.NextGapBottom(s.player.X); bottom < ScreenHeight {
+			if v := bottom + LavaGapClearance; v > floor {
+				floor = v
+			}
+		}
+		s.lava.SetFloor(floor)
+		s.pipes.SetSubmergedY(s.lava.Surface())
+		s.embers.SetSurface(s.lava.Surface())
+	} else {
+		s.pipes.SetSubmergedY(0)
+		s.embers.SetSurface(GroundTop)
+	}
+	s.lava.Update()
+
+	s.embers.Update(s.ground.LavaStart(), s.ground.HasLava())
+	s.updateDarkness()
+
+	// 洞口还露在画面里时（过渡期）保持干净：清掉已经进入熔岩区域的障碍物。
+	// 暂停生成由导演负责，这里只负责「已经存在」的管子。
 	if s.ground.Transitioning() {
 		s.pipes.TrimFrom(s.ground.LavaStart())
-		s.pipes.SetSpawning(false)
-	} else {
-		s.pipes.SetSpawning(true)
 	}
 
-	// 3. 拾取道具：道具浮在空隙中心，角色经过时自动拾取。
+	// 5. 拾取道具：道具浮在空隙中心，角色经过时自动拾取。
 	//    先处理拾取再判定碰撞，这样刚捡到的头盔能立刻挡住同一 tick 的碰撞，
 	//    缩小道具也会让本 tick 的碰撞盒立刻变小。
 	for _, kind := range s.pipes.CollectItems(s.player.Rect()) {
@@ -95,24 +164,34 @@ func (s *playScene) Update(g *Game) error {
 		}
 	}
 
-	// 4. 与地面接触：地面是实心的，角色会被托住，不会陷进去。
-	//    普通地面可以安全站立，熔岩地面会持续扣血（无敌时间限制伤害频率）。
+	// 6. 与地面 / 熔岩接触：地面是实心的，角色会被托住，不会陷进去。
+	//    普通地面可以安全站立；熔岩地面会持续扣血；
+	//    上涨的熔岩还会把角色往上托（但会灼烧），所以它既是地板也是威胁。
 	body := s.player.Rect()
 	hurt := false
-	if body.Bottom() > GroundTop {
-		s.player.Y = GroundTop - body.H
+	burned := false
+
+	floorY := GroundTop
+	if s.lava.Active() {
+		floorY = s.lava.Surface()
+	}
+	if body.Bottom() > floorY {
+		s.player.Y = floorY - body.H
 		s.player.VelY = 0
 		s.player.Grounded = true
 		body = s.player.Rect()
-		// 只有角色脚下的地面已经是熔岩时才会受伤。
-		if s.ground.KindAt(body.X+body.W/2) == GroundLava {
+
+		if s.lava.Active() {
+			burned = true
+		} else if s.ground.KindAt(body.X+body.W/2) == GroundLava {
+			// 只有角色脚下的地面已经是熔岩时才会受伤。
 			hurt = true
 		}
 	}
 
-	// 5. 受伤判定：撞到管子、顶到天花板也会扣一次血
+	// 7. 受伤判定：撞到管子 / 飞石、顶到天花板也会扣一次血
 	//    （有头盔时先消耗头盔的免疫次数，不扣心血）。
-	if s.pipes.Collides(body) {
+	if s.pipes.Collides(body) || s.rubble.Collides(body) {
 		hurt = true
 	}
 	if body.Y < 0 {
@@ -124,32 +203,101 @@ func (s *playScene) Update(g *Game) error {
 	}
 
 	// Hurt 在无敌时间内会返回 false：一次碰撞只会造成一次伤害，不会连续掉血。
+	// 灼烧有自己更短的冷却，并且不消耗护盾，两条路径各自结算。
+	cause := CauseCrash
+	if burned {
+		cause = CauseLava
+	}
+
+	dead := false
 	if hurt && s.health.Hurt() {
-		if s.health.Dead() {
-			// 最后一击不再播受伤音效，换成死亡音效，避免两个声音叠在一起。
-			g.sfx.Die()
-			g.recordBest(s.pipes.Score())
-			g.switchTo(newGameOverScene(s))
-		} else {
+		dead = dead || s.health.Dead()
+		if !dead {
 			g.sfx.Hurt()
 		}
+	}
+	if burned && s.health.Burn() {
+		dead = dead || s.health.Dead()
+		if !dead {
+			g.sfx.Hurt()
+		}
+	}
+
+	if dead {
+		// 最后一击不再播受伤音效，换成死亡音效，避免两个声音叠在一起。
+		g.sfx.Die()
+		g.recordBest(score)
+		g.switchTo(newGameOverScene(s, cause))
+		return nil
+	}
+
+	// 8. 整张剧本播完 = 通关。
+	if s.director != nil && s.director.Done() {
+		g.recordBest(score)
+		g.switchTo(newClearScene(s))
+		return nil
 	}
 
 	return nil
 }
 
+// updateDarkness 让熔岩洞的压暗程度平滑变化。
+func (s *playScene) updateDarkness() {
+	target := 0.0
+	if s.ground.HasLava() {
+		target = 1
+	}
+	step := 1.0 / CaveDarkFadeTicks
+	switch {
+	case s.darkness < target:
+		s.darkness = math.Min(target, s.darkness+step)
+	case s.darkness > target:
+		s.darkness = math.Max(target, s.darkness-step)
+	}
+}
+
 func (s *playScene) Draw(g *Game, screen *ebiten.Image) {
 	s.drawWorld(g, screen)
+	s.drawDarkness(screen)
 
-	// 分数显示在顶部中央，关卡在分数下方，血条（以及头盔）在左上角。
+	// 分数显示在顶部中央，幕名在分数下方，血条（以及头盔）在左上角。
 	drawTextCentered(screen, strconv.Itoa(s.pipes.Score()), g.fontLarge, 12, color.White)
-	drawTextCentered(screen, s.level.Name(), g.fontSmall, 50, color.White)
+	if name := s.actName(); name != "" {
+		drawTextCentered(screen, name, g.fontSmall, 50, color.White)
+	}
 	s.drawHearts(g, screen)
 	s.drawShield(g, screen)
 
 	if g.debug {
 		s.drawDebug(screen)
 	}
+}
+
+// drawDarkness 把熔岩洞压暗，只留角色周围一块亮区。
+// 用四块矩形拼出一个「灯箱」，比逐像素做径向遮罩便宜得多，也更符合像素风。
+func (s *playScene) drawDarkness(screen *ebiten.Image) {
+	if s.darkness <= 0.01 {
+		return
+	}
+	alpha := uint8(CaveDarkAlpha * s.darkness * 255)
+	if alpha == 0 {
+		return
+	}
+
+	body := s.player.Rect()
+	cx, cy := body.X+body.W/2, body.Y+body.H/2
+	const litW, litH = 260.0, 200.0
+
+	left := math.Max(cx-litW/2, 0)
+	right := math.Min(cx+litW/2, ScreenWidth)
+	top := math.Max(cy-litH/2, 0)
+	bottom := math.Min(cy+litH/2, ScreenHeight)
+
+	dark := color.RGBA{A: alpha}
+	vector.FillRect(screen, 0, 0, ScreenWidth, float32(top), dark, false)
+	vector.FillRect(screen, 0, float32(bottom), ScreenWidth, float32(ScreenHeight-bottom), dark, false)
+	vector.FillRect(screen, 0, float32(top), float32(left), float32(bottom-top), dark, false)
+	vector.FillRect(screen, float32(right), float32(top), float32(ScreenWidth-right), float32(bottom-top), dark, false)
 }
 
 // drawWorld 只绘制「游戏世界」本身（背景、管子、道具、角色），不画 HUD。
@@ -188,8 +336,14 @@ func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 			it.Draw(screen, itemImage(g.assets, it.Kind))
 		}
 	}
-	// 地面画在管子之后，盖住伸进地面的那一段；路牌和角色再依次画上去。
+	for _, r := range s.rubble.Items() {
+		r.Draw(screen)
+	}
+	// 地面画在管子之后，盖住伸进地面的那一段；
+	// 上涨的熔岩再盖住地面和已经被淹没的管子，所以它必须画在地面之后。
 	s.ground.Draw(screen, g.assets.GroundNormal, g.assets.GroundLava, g.assets.LavaEdge, g.assets.LavaFlames)
+	s.lava.Draw(screen, g.assets.GroundLava, g.assets.LavaFlames, s.ground.Offset())
+	// 路牌和角色再依次画上去。
 	s.drawLevelSign(g, screen)
 	s.player.Draw(screen, s.playerImage(g), s.playerAlpha())
 }
@@ -238,8 +392,13 @@ func (s *playScene) drawLevelSign(g *Game, screen *ebiten.Image) {
 	}
 
 	y := GroundTop - signH
+	label := "ACT 3"
+	if s.director != nil {
+		label = "ACT " + strconv.Itoa(s.director.ActIndex()+1)
+	}
+
 	drawSprite(screen, sign, x, y)
-	drawTextCenteredIn(screen, "LEVEL 2", g.fontTiny,
+	drawTextCenteredIn(screen, label, g.fontTiny,
 		Rect{X: x + signBoardX, Y: y + signBoardY, W: signBoardW, H: signBoardH},
 		color.RGBA{R: 0x40, G: 0x22, B: 0x0c, A: 0xff})
 }
@@ -260,7 +419,8 @@ func (s *playScene) playerImage(g *Game) *ebiten.Image {
 // 提示玩家「这段时间里再撞到东西也不会掉血」。
 func (s *playScene) playerAlpha() float64 {
 	// 每 4 个 tick 切换一次透明度，比整段时间都半透明更容易被注意到。
-	if !s.health.Dead() && s.health.Invulnerable() && (s.ticks/4)%2 == 0 {
+	flashing := s.health.Invulnerable() || s.health.Burning()
+	if !s.health.Dead() && flashing && (s.ticks/4)%2 == 0 {
 		return 0.35
 	}
 	return 1
@@ -305,16 +465,26 @@ func (s *playScene) drawShield(g *Game, screen *ebiten.Image) {
 	drawSpriteScaled(screen, g.assets.ItemHelmet, x, HeartMarginY+ShieldIconOffsetY, ShieldIconSize, alpha)
 }
 
-// drawDebug 在调试模式下显示所有碰撞盒。
+// drawDebug 在调试模式下显示所有碰撞盒和熔岩面的位置。
 func (s *playScene) drawDebug(screen *ebiten.Image) {
 	pipeColor := color.RGBA{R: 0xff, A: 0xff}
 	playerColor := color.RGBA{G: 0xff, A: 0xff}
 	groundColor := color.RGBA{R: 0xff, G: 0xc0, A: 0xff}
+	rubbleColor := color.RGBA{R: 0xff, G: 0x88, A: 0xff}
 
 	for _, p := range s.pipes.Pipes() {
 		strokeRect(screen, p.TopRect(), pipeColor)
 		strokeRect(screen, p.BottomRect(), pipeColor)
 	}
+	for _, r := range s.rubble.Items() {
+		strokeRect(screen, r.Rect(), rubbleColor)
+	}
 	strokeRect(screen, s.player.Rect(), playerColor)
 	strokeRect(screen, Rect{X: 0, Y: GroundTop, W: ScreenWidth, H: GroundHeight}, groundColor)
+
+	if s.lava.Active() {
+		// 红线是熔岩面：一眼看出熔岩涨到了哪里。
+		vector.FillRect(screen, 0, float32(s.lava.Surface()), ScreenWidth, 1,
+			color.RGBA{R: 0xff, A: 0xc0}, false)
+	}
 }

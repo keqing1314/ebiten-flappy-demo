@@ -33,18 +33,35 @@ type Embers struct {
 	rng      *rand.Rand
 	drawFrom float64 // 只绘制 x >= drawFrom 的粒子
 	visible  bool
+	surface  float64 // 熔岩表面高度：余烬从这里升起（第四幕会随熔岩上涨）
 }
 
 // NewEmbers 创建一组固定数量的余烬，并让它们一开始就散布在画面各处。
 func NewEmbers(seed uint64) *Embers {
 	e := &Embers{
-		parts: make([]ember, EmberCount),
-		rng:   rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
+		parts:   make([]ember, EmberCount),
+		rng:     rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)),
+		surface: GroundTop,
 	}
 	for i := range e.parts {
 		e.spawn(&e.parts[i], true)
 	}
 	return e
+}
+
+// SetSurface 设置余烬升起的高度（熔岩上涨时由场景每 tick 更新）。
+func (e *Embers) SetSurface(y float64) {
+	if y > 0 && y < ScreenHeight {
+		e.surface = y
+	}
+}
+
+// surfaceY 返回当前使用的熔岩表面高度。
+func (e *Embers) surfaceY() float64 {
+	if e.surface <= 0 {
+		return GroundTop
+	}
+	return e.surface
 }
 
 // Update 推进粒子，并按当前熔岩边界决定哪些粒子可见。
@@ -75,7 +92,7 @@ func (e *Embers) Update(lavaFrom float64, lavaOn bool) {
 // 把粒子随机撒在整个画面上并错开寿命，避免开场时所有余烬同步闪动。
 func (e *Embers) spawn(p *ember, scattered bool) {
 	p.baseX = e.rng.Float64() * ScreenWidth
-	p.y = GroundTop - e.rng.Float64()*8
+	p.y = e.surfaceY() - e.rng.Float64()*8
 	p.rise = EmberRiseMin + e.rng.Float64()*(EmberRiseMax-EmberRiseMin)
 	p.swayAmp = 1 + e.rng.Float64()*EmberSway
 	p.swayPhase = e.rng.Float64() * 2 * math.Pi
@@ -87,7 +104,7 @@ func (e *Embers) spawn(p *ember, scattered bool) {
 	p.maxLife = float64(EmberLifeMin) + e.rng.Float64()*float64(EmberLifeMax-EmberLifeMin)
 	p.life = p.maxLife
 	if scattered {
-		p.y = e.rng.Float64() * GroundTop
+		p.y = e.rng.Float64() * e.surfaceY()
 		p.life = p.maxLife * (0.15 + 0.85*e.rng.Float64())
 	}
 	p.x = p.baseX

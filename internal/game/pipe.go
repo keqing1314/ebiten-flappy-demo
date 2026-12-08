@@ -10,16 +10,45 @@ import (
 // Pipe 是一根管子。虽然看起来是两段，但逻辑上它是一根「中间挖了个洞」的直管：
 //
 //	上半根占据 y ∈ [0, GapY]
-//	下半根占据 y ∈ [GapY+PipeGapHeight, ScreenHeight]
+//	下半根占据 y ∈ [GapY+GapSize, ScreenHeight]
 //
 // 碰撞盒直接用矩形，而不是贴图的逐像素轮廓——像素级碰撞又慢又容易被美术细节坑到，
 // 用略小于贴图的矩形手感反而更好。
+//
+// 第三幕的石钟乳会上下摇摆：GapY 每 tick 由 baseGapY 加正弦偏移算出来，
+// 碰撞和绘制都用实时值，所以摇摆的管子是真的会动的障碍物。
 type Pipe struct {
 	X    float64 // 管子左边缘的 x 坐标
-	GapY float64 // 空隙上边缘的 y 坐标
+	GapY float64 // 空隙上边缘的 y 坐标（摇摆时是实时值）
+	// GapSize 是空隙高度。模式可以自定义（窄缝/宽缝），0 表示默认 PipeGapHeight。
+	GapSize float64
+	// baseGapY 是摇摆的基准位置，GapY = baseGapY + WaveAmp*sin(WavePhase)。
+	baseGapY  float64
+	WaveAmp   float64
+	WaveLen   float64 // 摇摆周期，单位：像素
+	WavePhase float64
 
 	scored bool  // 是否已经为这根管子加过分，保证一根管子只加一次
 	item   *Item // 空隙中心可能挂着一个道具，nil 表示没有
+}
+
+// gap 返回实际使用的空隙高度。
+// 旧代码/测试里构造的管子只填了 GapY，此时退回到默认高度。
+func (p *Pipe) gap() float64 {
+	if p.GapSize > 0 {
+		return p.GapSize
+	}
+	return PipeGapHeight
+}
+
+// UpdateWave 推进一个 tick 的摇摆。
+// 相位按「移动了多少像素」推进，所以周期用像素表示时，速度变化不会改变摇摆的空间形状。
+func (p *Pipe) UpdateWave(speed float64) {
+	if p.WaveAmp == 0 || p.WaveLen <= 0 {
+		return
+	}
+	p.WavePhase += 2 * math.Pi * speed / p.WaveLen
+	p.GapY = p.baseGapY + p.WaveAmp*math.Sin(p.WavePhase)
 }
 
 // Item 返回管子上挂着的道具，没有时返回 nil。
@@ -34,7 +63,7 @@ func (p *Pipe) TopRect() Rect {
 
 // BottomRect 返回下半根管子的碰撞盒。
 func (p *Pipe) BottomRect() Rect {
-	y := p.GapY + PipeGapHeight
+	y := p.GapY + p.gap()
 	return Rect{X: p.X, Y: y, W: PipeWidth, H: ScreenHeight - y}
 }
 
@@ -49,7 +78,7 @@ func (p *Pipe) Draw(dst, wall *ebiten.Image) {
 	drawSprite(dst, wall, p.X, p.GapY-h)
 
 	// 下半根：贴图的【上边缘】对齐空隙下边缘。
-	drawSprite(dst, wall, p.X, p.GapY+PipeGapHeight)
+	drawSprite(dst, wall, p.X, p.GapY+p.gap())
 }
 
 // DrawCave 绘制熔岩洞里的石钟乳和石笋。
@@ -63,7 +92,7 @@ func (p *Pipe) DrawCave(dst, spike *ebiten.Image) {
 		drawCaveSpike(dst, spike, p.X, 0, p.GapY, false)
 	}
 
-	bottomY := p.GapY + PipeGapHeight
+	bottomY := p.GapY + p.gap()
 	if h := ScreenHeight - bottomY; h > 0 {
 		drawCaveSpike(dst, spike, p.X, bottomY, h, true)
 	}
@@ -100,7 +129,6 @@ type itemPicker func(speed float64) (ItemKind, bool)
 // PipeField 负责管理屏幕上所有管子：生成、移动、计分、回收。
 type PipeField struct {
 	pipes      []*Pipe
-	timer      int        // 距离下一次生成还有多少 tick
 	ticks      int        // 已经存活了多少个 tick，用来计算随存活时间提升的卷动速度
 	difficulty Difficulty // 决定卷动速度曲线
 	slowOffset float64    // 减速道具累计带来的减速量
@@ -110,34 +138,72 @@ type PipeField struct {
 
 	// spawnItem 决定新管子要不要带道具；为 nil 时不生成道具（单元测试里通常为 nil）。
 	spawnItem itemPicker
+	// spawnRubble 在管子生成时顺带投放飞石；为 nil 时不生成。
+	spawnRubble func(r Rubble)
 
 	// spawnPaused 为 true 时暂停生成新的障碍物。
 	// 进入熔岩洞的过渡期会打开它，让洞口区域保持干净。
-	// 用「暂停」而不是「允许」做字段，零值的 PipeField 依然会正常生成。
 	spawnPaused bool
+
+	// autoSpawn 为 true 时按随机模式持续生成（NewPipeField 默认开启）。
+	// 关卡剧本接管后改为按 queue 排队生成，此时自动生成会被关掉。
+	autoSpawn bool
+	// queue 是导演排入、等待按间距生成的管子。
+	queue []PipeSpec
+	// tuning 是当前难度的模式缩放。
+	tuning Tuning
+	// submergedY 是熔岩面：低于它的管子下半段不参与碰撞（0 表示没有熔岩）。
+	submergedY float64
 }
 
-// NewPipeField 创建一片管子区域，并立刻生成第一根。
+// newPipeField 创建一片空的管子区域，不生成任何管子。
+// 关卡剧本接管时用它，由导演决定第一根管子长什么样。
+func newPipeField(seed uint64, difficulty Difficulty) *PipeField {
+	return &PipeField{
+		rng:        rand.New(rand.NewPCG(seed, seed>>1)),
+		lastCenter: (minGapCenter + maxGapCenter) / 2,
+		difficulty: difficulty,
+	}
+}
+
+// NewPipeField 创建一片随机生成的管子区域，并立刻生成第一根。
 //
 // seed 用于初始化随机数发生器：固定 seed 就能复现同一串管子，
 // 这让单元测试和「回放 bug」都变得可行。实际游戏里传入当前时间即可。
 // difficulty 决定卷动速度随存活时间变化的曲线。
 func NewPipeField(seed uint64, difficulty Difficulty) *PipeField {
-	f := &PipeField{
-		timer:      PipeInterval,
-		rng:        rand.New(rand.NewPCG(seed, seed>>1)),
-		lastCenter: (minGapCenter + maxGapCenter) / 2,
-		difficulty: difficulty,
-	}
+	f := newPipeField(seed, difficulty)
+	f.autoSpawn = true
 	f.spawn()
 	return f
 }
 
 // SetSpawning 开启或关闭新的障碍物生成。
-// 关闭期间生成计时冻结，重新开启后的下一 tick 会立刻生成一根，
+// 关闭期间不会排出新的管子；重新开启后，只要间距满足就会立刻补上，
 // 因此「暂停 → 恢复」不会额外多出一段空档。
 func (f *PipeField) SetSpawning(on bool) {
 	f.spawnPaused = !on
+}
+
+// SetSubmergedY 设置熔岩面。低于它的那部分管身不参与碰撞，
+// 否则玩家会被「已经被熔岩埋掉、看不见」的管子撞死。
+func (f *PipeField) SetSubmergedY(y float64) {
+	f.submergedY = y
+}
+
+// NextGapBottom 返回「玩家右侧所有管子里最低的那个空隙下边缘」。
+// 没有管子时返回 ScreenHeight。熔岩用它算安全下限，确保永远不会堵死还需要穿的洞。
+func (f *PipeField) NextGapBottom(aheadX float64) float64 {
+	best := float64(ScreenHeight)
+	for _, p := range f.pipes {
+		if p.X+PipeWidth <= aheadX {
+			continue
+		}
+		if bottom := p.GapY + p.gap(); bottom < best {
+			best = bottom
+		}
+	}
+	return best
 }
 
 // TrimFrom 移除左边缘已经到达 minX 及其右侧的所有障碍物（连同挂在上面的道具）。
@@ -186,9 +252,11 @@ func (f *PipeField) Update(playerX float64) {
 
 	for _, p := range f.pipes {
 		p.X -= speed
+		p.UpdateWave(speed)
 		if p.item != nil {
-			// 道具跟着管子走，始终停在空隙中心。
+			// 道具跟着管子走，始终停在空隙中心（摇摆的管子也会带着道具上下动）。
 			p.item.X -= speed
+			p.item.Y = p.GapY + (p.gap()-ItemSize)/2
 		}
 
 		// 管子整体越过角色左边缘，说明玩家成功穿过，记 1 分（每根只记一次）。
@@ -211,17 +279,101 @@ func (f *PipeField) Update(playerX float64) {
 	}
 	f.pipes = alive
 
-	// 到时间就生成下一根。
-	f.timer--
-	if f.timer <= 0 {
-		if f.spawnPaused {
-			// 暂停期间把计时停在「马上就该生成」的位置，恢复后立刻补上一根。
-			f.timer = 1
-		} else {
-			f.spawn()
-			f.timer = PipeInterval
-		}
+	f.updateSpawn()
+}
+
+// updateSpawn 决定这一 tick 要不要排出下一根管子。
+// 导演排入的模式优先，其次是随机模式。
+func (f *PipeField) updateSpawn() {
+	if f.spawnPaused {
+		return
 	}
+	if len(f.queue) > 0 {
+		if f.canSpawnQueued() {
+			spec := f.queue[0]
+			f.queue = f.queue[1:]
+			if len(f.queue) == 0 {
+				f.queue = nil
+			}
+			f.spawnSpec(spec)
+		}
+		return
+	}
+	if f.autoSpawn && f.CanSpawn() {
+		f.spawn()
+	}
+}
+
+// CanSpawn 报告随机模式的间距是否已经放开，可以生成下一根管子。
+func (f *PipeField) CanSpawn() bool {
+	if len(f.pipes) == 0 {
+		return true
+	}
+	return f.pipes[len(f.pipes)-1].X <= ScreenWidth-RandomPipeSpacing
+}
+
+// CanQueue 报告导演现在能否再排一组模式。
+// 同一时间只排一组：这样「这一拍播完没有」用 Idle 就能判断。
+func (f *PipeField) CanQueue() bool {
+	return len(f.queue) == 0
+}
+
+// Idle 报告这一拍是否已经播完：队列空了，而且最后一根管子已经进入屏幕、
+// 右边缘留出了 BreatheClearance 的空窗。
+func (f *PipeField) Idle() bool {
+	if len(f.queue) > 0 {
+		return false
+	}
+	if len(f.pipes) == 0 {
+		return true
+	}
+	return f.pipes[len(f.pipes)-1].X <= ScreenWidth-BreatheClearance
+}
+
+// Queue 把一组模式排进生成队列，repeats 是连续排几遍。
+//
+// 第一遍的第一根用 Pattern.Lead 作为与上一拍的间隔（刚好接上呼吸空窗）；
+// 后续几遍的首尾间距沿用模式自身的最后一根，看起来像同一串节奏在继续。
+// 排入模式后自动生成会被关掉，避免随机管子插进手写关卡里。
+func (f *PipeField) Queue(p Pattern, t Tuning, repeats int) {
+	if repeats < 1 {
+		repeats = 1
+	}
+	specs := p.specs(t)
+	if len(specs) == 0 {
+		return
+	}
+
+	loopSpacing := specs[len(specs)-1].Spacing
+	if loopSpacing <= 0 {
+		loopSpacing = BreatheClearance
+	}
+
+	f.tuning = t
+	f.autoSpawn = false
+	for i := 0; i < repeats; i++ {
+		batch := make([]PipeSpec, len(specs))
+		copy(batch, specs)
+		if i > 0 {
+			batch[0].Spacing = loopSpacing
+		}
+		f.queue = append(f.queue, batch...)
+	}
+}
+
+// canSpawnQueued 报告队列里下一根管子的间距是否已经满足。
+func (f *PipeField) canSpawnQueued() bool {
+	if len(f.queue) == 0 {
+		return false
+	}
+	if len(f.pipes) == 0 {
+		return true
+	}
+	spacing := f.queue[0].Spacing
+	if spacing <= 0 {
+		spacing = RandomPipeSpacing
+	}
+	return f.pipes[len(f.pipes)-1].X <= ScreenWidth-spacing
 }
 
 // CollectItems 拾取与 body 相交的所有道具，返回它们的种类。
@@ -241,17 +393,29 @@ func (f *PipeField) CollectItems(body Rect) []ItemKind {
 }
 
 // Collides 判断给定矩形是否撞到了任意一根管子。
+// 被熔岩淹没的那部分管身不参与判定。
 func (f *PipeField) Collides(r Rect) bool {
 	for _, p := range f.pipes {
-		if r.Intersects(p.TopRect()) || r.Intersects(p.BottomRect()) {
+		if r.Intersects(p.TopRect()) {
+			return true
+		}
+
+		bottom := p.BottomRect()
+		if f.submergedY > 0 {
+			if bottom.Y >= f.submergedY {
+				continue
+			}
+			bottom.H = f.submergedY - bottom.Y
+		}
+		if bottom.H > 0 && r.Intersects(bottom) {
 			return true
 		}
 	}
 	return false
 }
 
-// spawn 在屏幕右边缘外侧生成一根新管子，空隙中心高度随机，
-// 但会受上一根管子的高度约束，保证难度是「跳一跳够得着」的。
+// spawn 按随机模式生成一根管子：空隙中心随机游走，但受 MaxGapDelta 约束，
+// 保证难度是「跳一跳够得着」的。只有单元测试和随机模式会用到它。
 func (f *PipeField) spawn() {
 	center := minGapCenter + f.rng.Float64()*(maxGapCenter-minGapCenter)
 
@@ -259,11 +423,29 @@ func (f *PipeField) spawn() {
 	// 再夹回合法范围（上一步可能把它推出边界）。
 	center = math.Min(math.Max(center, f.lastCenter-MaxGapDelta), f.lastCenter+MaxGapDelta)
 	center = math.Min(math.Max(center, minGapCenter), maxGapCenter)
+
+	f.spawnSpec(PipeSpec{Spacing: RandomPipeSpacing, Center: center})
+}
+
+// spawnSpec 在屏幕右边缘生成一根由模式描述的管子，并顺带投放它携带的飞石。
+func (f *PipeField) spawnSpec(spec PipeSpec) {
+	gap := spec.Gap
+	if gap <= 0 {
+		gap = PipeGapHeight
+	}
+
+	// 模式经过校验，正常不会越界；这里再夹一次，防止调参时手滑。
+	lo, hi := gapRange(gap)
+	center := math.Min(math.Max(spec.Center, lo), hi)
 	f.lastCenter = center
 
 	p := &Pipe{
-		X:    ScreenWidth,
-		GapY: center - PipeGapHeight/2,
+		X:        ScreenWidth,
+		GapSize:  gap,
+		baseGapY: center - gap/2,
+		GapY:     center - gap/2,
+		WaveAmp:  spec.WaveAmp,
+		WaveLen:  spec.WaveLen,
 	}
 
 	// 道具随机放在空隙中心：水平居中在管子上，垂直居中在空隙里。
@@ -274,6 +456,17 @@ func (f *PipeField) spawn() {
 				Y:    center - ItemSize/2,
 				Kind: kind,
 			}
+		}
+	}
+
+	for _, r := range spec.Rubble {
+		if f.spawnRubble != nil {
+			f.spawnRubble(Rubble{
+				X: ScreenWidth - r.OffsetPx,
+				Y: r.Y,
+				W: RubbleW,
+				H: RubbleH,
+			})
 		}
 	}
 

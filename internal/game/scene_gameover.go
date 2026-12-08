@@ -53,6 +53,23 @@ func hitTestGameOver(x, y float64) (gameOverOption, bool) {
 	return 0, false
 }
 
+// DeathCause 记录这一局是怎么结束的，结算画面会把它显示出来。
+// 「知道自己是撞死还是烧死」是玩家改进操作的前提。
+type DeathCause int
+
+const (
+	CauseCrash DeathCause = iota // 撞击（管子、飞石、天花板）
+	CauseLava                    // 灼烧
+)
+
+// Name 返回结算画面上的提示文字。
+func (c DeathCause) Name() string {
+	if c == CauseLava {
+		return "BURNED"
+	}
+	return "CRASHED"
+}
+
 // gameOverScene 是游戏结束画面（失败或通关）。
 // 它保留了对结束那一刻 playScene 的引用，用来把游戏世界「定格」在背景上，
 // 让玩家看清楚最后的画面。
@@ -60,11 +77,12 @@ type gameOverScene struct {
 	prev     *playScene
 	ticks    int
 	selected gameOverOption
-	cleared  bool // true 表示通关，false 表示失败
+	cleared  bool       // true 表示通关，false 表示失败
+	cause    DeathCause // 失败原因
 }
 
-func newGameOverScene(prev *playScene) *gameOverScene {
-	return &gameOverScene{prev: prev, selected: gameOverRestart}
+func newGameOverScene(prev *playScene, cause DeathCause) *gameOverScene {
+	return &gameOverScene{prev: prev, selected: gameOverRestart, cause: cause}
 }
 
 // newClearScene 创建通关画面：复用失败画面的菜单，只把标题和提示换成通关文案。
@@ -105,7 +123,12 @@ func (s *gameOverScene) Update(g *Game) error {
 		return ebiten.Termination
 	}
 
-	g.switchTo(newPlayScene(g))
+	// 有检查点时从当前幕重开，分数退回本幕开头，避免「从中间重开反而分数更高」。
+	if act, ok := s.prev.checkpointAct(); ok && act > 0 {
+		g.switchTo(newPlaySceneFrom(g, act))
+	} else {
+		g.switchTo(newPlayScene(g))
+	}
 	return nil
 }
 
@@ -121,10 +144,15 @@ func (s *gameOverScene) Draw(g *Game, screen *ebiten.Image) {
 	if s.cleared {
 		title = "GAME CLEAR"
 		titleColor = color.RGBA{R: 0xff, G: 0xd7, A: 0xff}
+	} else if s.cause == CauseLava {
+		title = "BURNED!"
+		titleColor = color.RGBA{R: 0xff, G: 0x9a, B: 0x3d, A: 0xff}
 	}
 	drawTextCentered(screen, title, g.fontLarge, 80, titleColor)
 	if s.cleared {
 		drawTextCentered(screen, "ALL LEVELS COMPLETE", g.fontSmall, 116, color.White)
+	} else {
+		drawTextCentered(screen, s.cause.Name(), g.fontSmall, 116, color.White)
 	}
 	drawTextCentered(screen, "SCORE "+strconv.Itoa(score), g.fontSmall, 140, color.White)
 	drawTextCentered(screen, "BEST "+strconv.Itoa(g.best), g.fontSmall, 170, color.White)

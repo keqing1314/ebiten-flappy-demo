@@ -48,11 +48,6 @@ const (
 	EmberLifeMin = 150 // 寿命范围（tick），60 tick = 1 秒
 	EmberLifeMax = 280
 
-	// 第一关（分数 < LevelTwoScore）是普通地面，第二关换成熔岩地面；
-	// 达到 ClearScore 分即通关。
-	LevelTwoScore = 5 // 这里是测试的时候才设置为5，正常是50
-	ClearScore    = 90
-
 	// PlayerX 是角色固定的水平位置（左边缘）。角色只做上下运动，横向不移动。
 	PlayerX = 120.0
 
@@ -68,18 +63,21 @@ const (
 	ScrollSpeedMax = 5.0
 	// ScrollSpeedRampTicks 决定提速的快慢：存活到这么多 tick 时，
 	// 对数项 ln(1+ticks/ScrollSpeedRampTicks) 正好等于 ln 2。数值越大，前期提速越慢。
-	ScrollSpeedRampTicks = 900.0
+	// 一局约 110 秒，600 能让第三、四幕仍然保持加速感。
+	ScrollSpeedRampTicks = 600.0
 	// ScrollSpeedGain 是对数曲线的系数，决定速度总共能抬升多少。
 	ScrollSpeedGain = 1.0
 
 	// 困难模式的卷动速度：提速倍数是普通模式的 HardSpeedGainScale 倍，
 	// 速度上限是普通上限的 HardSpeedMaxScale 倍。
+	// 手写关卡比随机生成更吃节奏精度，所以上限没有拉到 1.5 倍。
 	HardSpeedGainScale = 3.0
-	HardSpeedMaxScale  = 1.5
+	HardSpeedMaxScale  = 1.4
 	// PipeWidth 是管子的碰撞宽度，与 wall.png 的宽度（21px）一致。
 	PipeWidth = 21.0
-	// PipeInterval 是每隔多少个 tick 生成一根新管子。
-	PipeInterval = 100
+	// RandomPipeSpacing 是随机模式下相邻管子的横向间距（像素）。
+	// 用像素而不是 tick，速度提升时管子才不会「越玩越稀」。
+	RandomPipeSpacing = 300.0
 	// PipeGapHeight 是上下两根管子之间的空隙高度，角色要从这里穿过。
 	PipeGapHeight = 150.0
 	// PipeGapMargin 是空隙中心距离屏幕上/下边缘的最小距离，
@@ -150,4 +148,55 @@ const (
 	// ItemSlowMinSpeed 是减速道具出现所需的最低卷动速度：
 	// 速度还不够快时刷出减速道具没有意义，所以只在速度达标后才可能出现。
 	ItemSlowMinSpeed = 3.5
+)
+
+// 关卡剧本（导演）与模式校验。
+const (
+	// BreatheClearance 是两拍之间额外留给玩家的空窗（像素）。
+	// 它也决定「这一拍结束」的判定：最右那根管子要退到右边缘以内这么远。
+	// 220px 在速度上限下约 44 tick，足够完成一次 80px 的高度调整。
+	BreatheClearance = 220.0
+	// MinPipeGap 是任何模式允许的最小缝隙。
+	// 角色高 75，而一次拍翅固定爬升约 50px，所以缝隙至少要有 75+50+边距；
+	// 再窄就变成纯运气而不是技巧。
+	MinPipeGap = 130.0
+	// PatternMinSpacingPerSpeed 是管子间距下限与速度上限的比值。
+	// 间距太密时玩家来不及完成一次完整的上下调整。
+	PatternMinSpacingPerSpeed = 25.0
+	// ClimbRate 是持续爬升速率（像素/tick）：每 16 tick 拍一次翅膀，平均约 3.1。
+	// 用来校验「相邻管子的高度差在速度上限下仍然爬得上去」。
+	ClimbRate = 3.1
+)
+
+// 飞石（第三幕的横向障碍物）。
+const (
+	RubbleW = 26.0
+	RubbleH = 26.0
+	// RubbleExtraSpeed 是飞石相对卷动的额外速度。
+	// 用「卷动 + 常数」而不是固定速度，才能保证任何速度下它都稳定地追上来。
+	RubbleExtraSpeed = 1.0
+	// RubbleMargin 是飞石与角色之间要求的安全边距。
+	RubbleMargin = 8.0
+)
+
+// 熔岩洞的黑暗效果。
+const (
+	CaveDarkAlpha     = 0.55
+	CaveLightRadius   = 190.0
+	CaveDarkFadeTicks = 300
+)
+
+// 熔岩上涨。
+const (
+	// LavaRiseMinTop 是熔岩面能升到的最高位置（越小越高），
+	// 用它保证最后仍留下约 140px 的可飞行高度。
+	LavaRiseMinTop = 215.0
+	// LavaGapClearance 是熔岩面与「玩家还需要穿过的缝隙下边缘」之间保留的距离。
+	LavaGapClearance = 20.0
+	// LavaBurnTicks、LavaBurnDamage 是站在熔岩里时的灼烧节奏：
+	// 约 3.6 秒烧完 6 颗心，比管子的一次性伤害快得多。
+	LavaBurnTicks  = 18
+	LavaBurnDamage = 1
+	// LavaWarnTicks 是喷发前给出预警的时长。
+	LavaWarnTicks = 30
 )
