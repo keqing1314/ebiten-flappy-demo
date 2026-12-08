@@ -40,6 +40,9 @@ const (
 	FlameSpacing    = 110.0
 	FlameFrameTicks = 7
 
+	// 上涨熔岩的流动帧每帧持续 tick 数：6 帧、8 tick 一帧，约 0.8 秒循环一次。
+	LavaFlowFrameTicks = 8
+
 	// 熔岩洞的余烬粒子：数量固定，从熔岩表面升起后逐渐淡出。
 	EmberCount   = 35
 	EmberRiseMin = 0.6 // 上升速度范围，单位：像素/tick
@@ -63,7 +66,7 @@ const (
 	ScrollSpeedMax = 5.0
 	// ScrollSpeedRampTicks 决定提速的快慢：存活到这么多 tick 时，
 	// 对数项 ln(1+ticks/ScrollSpeedRampTicks) 正好等于 ln 2。数值越大，前期提速越慢。
-	// 一局约 110 秒，600 能让第三、四幕仍然保持加速感。
+	// 一局约 75 秒，600 能让第三、四幕仍然保持加速感。
 	ScrollSpeedRampTicks = 600.0
 	// ScrollSpeedGain 是对数曲线的系数，决定速度总共能抬升多少。
 	ScrollSpeedGain = 1.0
@@ -179,11 +182,36 @@ const (
 	RubbleMargin = 8.0
 )
 
-// 熔岩洞的黑暗效果。
+// 奔跑段（地面跑跳）。
+//
+// 奔跑段里空中不能再拍翅膀，只有踩在地上才能起跳，所以角色会踏踏实实地沿着地面跑，
+// 玩家只需要在障碍物前按一下跳过去。跳跃比飞行时的拍翅更高、更慢，
+// 留出足够的时间从一块岩石上越过去。
 const (
-	CaveDarkAlpha     = 0.55
-	CaveLightRadius   = 190.0
-	CaveDarkFadeTicks = 300
+	// RunJumpVelocity 是奔跑段的起跳初速度（负值向上）。
+	// 8.2 对应约 84px 的跳跃高度、41 tick 的滞空时间，比飞行时的拍翅膀更高，
+	// 留出足够的时间从岩石上方越过去。
+	RunJumpVelocity = -8.2
+	// RunMinSpeed、RunMaxSpeed 是奔跑段的世界速度区间。
+	// 下限防止减速道具把地面压到「一次跳跃跨不过一块石头」，
+	// 上限保证困难模式后段不会快到「刚落地就撞上下一块石头」——
+	// 奔跑段是节奏关，不是速度关。
+	RunMinSpeed = 3.4
+	RunMaxSpeed = 5.0
+	// RunHitScale 是奔跑段碰撞盒的宽度比例。
+	// 贴图里的角色比身体宽，留一点视觉余量，跳跃时机才不需要精确到帧。
+	RunHitScale = 0.6
+	// RunJumpBufferTicks 是奔跑段的起跳缓冲：落地前 6 tick 内按下的跳跃
+	// 会保留到落地那一刻再触发，连续跳跃时不需要精确卡在落地帧上按。
+	RunJumpBufferTicks = 6
+	// MaxRunHazardH、MaxRunHazardW 是单个地面障碍物的最大尺寸。
+	// 再高就跳不过去，再宽就会让「跑过去」变成只能贴着顶端蹭过去。
+	MaxRunHazardH = 28.0
+	MaxRunHazardW = 30.0
+	// MinRunSpacing 是相邻两块地面障碍的最小间距：
+	// 落回地面之后要留出再次起跳的时间。按 RunMaxSpeed 计算，
+	// 240px 约等于 48 tick，比一次 41 tick 的跳跃多出 7 tick 的调整时间。
+	MinRunSpacing = 240.0
 )
 
 // 熔岩上涨。

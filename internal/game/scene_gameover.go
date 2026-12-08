@@ -137,7 +137,7 @@ func (s *gameOverScene) Draw(g *Game, screen *ebiten.Image) {
 	s.prev.drawWorld(g, screen)
 	fillOverlay(screen, 150)
 
-	score := s.prev.pipes.Score()
+	score := s.prev.score()
 
 	title := "GAME OVER"
 	var titleColor color.Color = color.White

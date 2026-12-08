@@ -61,9 +61,14 @@ func (p *Player) SetScale(scale float64) {
 	p.Y = cy - p.H*p.Scale/2
 }
 
-// Jump 给角色一个向上的初速度。
+// Jump 给角色一个向上的初速度（飞行段的拍翅膀）。
 func (p *Player) Jump() {
-	p.VelY = JumpVelocity
+	p.JumpWith(JumpVelocity)
+}
+
+// JumpWith 用指定的初速度起跳。奔跑段用它跳得更高、滞空更久。
+func (p *Player) JumpWith(velocity float64) {
+	p.VelY = velocity
 }
 
 // Update 按固定步长推进一个 tick 的物理模拟。
@@ -116,6 +121,17 @@ func RunFrame(ticks, frames int) int {
 // Rect 返回当前的碰撞盒（体型会随 Scale 变化）。
 func (p *Player) Rect() Rect {
 	return Rect{X: p.X, Y: p.Y, W: p.W * p.Scale, H: p.H * p.Scale}
+}
+
+// RunRect 返回奔跑段使用的碰撞盒：水平方向比贴图窄一些。
+//
+// 角色贴图比身体宽，奔跑时要连续跳过一排岩石。如果按贴图宽度判定，
+// 一次跳跃能保持在岩石上方的时间只比「岩石扫过角色」的时间多几帧，
+// 容错会小到接近背板。收窄水平碰撞盒是跑酷游戏常见的「宽容判定」。
+func (p *Player) RunRect() Rect {
+	r := p.Rect()
+	w := r.W * RunHitScale
+	return Rect{X: r.X + (r.W-w)/2, Y: r.Y, W: w, H: r.H}
 }
 
 // Draw 把角色贴图按当前缩放画到当前位置。

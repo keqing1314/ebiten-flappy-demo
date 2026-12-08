@@ -15,6 +15,9 @@ type Beat struct {
 	Name string
 	// Pattern 为 nil 时是纯过渡拍，只等上一组的管子离开、屏幕留出空窗。
 	Pattern *Pattern
+	// Run 不为 nil 时是奔跑拍：不排管子，只在地面排一排需要跳过去的岩石。
+	// 这一拍开始前会等上一拍的管子全部通过角色，之后才允许落地奔跑。
+	Run *RunPattern
 	// Repeats 是这一拍连续排几组，0 视为 1。
 	Repeats int
 	// HoldTicks 大于 0 时，本拍至少持续这么多 tick（用于熔岩喷发这种「危险空拍」）。
@@ -44,6 +47,9 @@ type Director struct {
 	left     int // 当前这一拍还要排几组
 	ticks    int // 当前这一拍已经持续了多少 tick
 	finished bool
+	// runLive 表示奔跑拍已经真正开始（上一拍的管子已经全部通过角色）。
+	// 等待期间仍按飞行段处理，玩家可以用拍翅膀穿过最后几根管子。
+	runLive bool
 }
 
 // newDirector 创建导演。真正开始播放要调用 Start。
@@ -54,6 +60,7 @@ func newDirector(acts []Act) *Director {
 // Start 从第一幕第一拍开始播放。
 func (d *Director) Start(s *playScene) {
 	d.finished = len(d.acts) == 0
+	d.runLive = false
 	if !d.finished {
 		d.StartAct(s, 0)
 	}
@@ -66,6 +73,7 @@ func (d *Director) StartAct(s *playScene, i int) {
 	}
 	d.act, d.beat, d.ticks = i, 0, 0
 	d.finished = false
+	d.runLive = false
 	d.enterAct(s)
 }
 
@@ -85,6 +93,15 @@ func (d *Director) ActName() string {
 // ActIndex 返回当前幕的下标。
 func (d *Director) ActIndex() int { return d.act }
 
+// RunMode 报告当前是否处在「只能跑跳、不能拍翅膀」的奔跑段。
+// 等待上一拍管子通过时不返回 true，玩家仍然可以正常飞行。
+func (d *Director) RunMode() bool {
+	if d == nil || d.finished || !d.runLive || d.act >= len(d.acts) {
+		return false
+	}
+	return d.acts[d.act].Beats[d.beat].Run != nil
+}
+
 // BaseScore 返回进入当前幕时「前面几幕一共多少根管子」。
 // 检查点重开时用它把分数退回本幕开头，避免「从中间重开反而分数更高」。
 func (d *Director) BaseScore() int {
@@ -94,14 +111,17 @@ func (d *Director) BaseScore() int {
 	n := 0
 	for i := 0; i < d.act && i < len(d.acts); i++ {
 		for _, b := range d.acts[i].Beats {
-			if b.Pattern == nil {
-				continue
-			}
 			reps := b.Repeats
 			if reps <= 0 {
 				reps = 1
 			}
-			n += len(b.Pattern.Pipes) * reps
+			switch {
+			case b.Pattern != nil:
+				n += len(b.Pattern.Pipes) * reps
+			case b.Run != nil:
+				// 奔跑段的障碍也计分，检查点重开时要一起算进起始分。
+				n += len(b.Run.Hazards) * reps
+			}
 		}
 	}
 	return n
@@ -132,16 +152,42 @@ func (d *Director) Update(s *playScene) {
 		s.pipes.SetSpawning(false)
 		return
 	}
-	s.pipes.SetSpawning(true)
 
 	b := &d.acts[d.act].Beats[d.beat]
+
+	// 奔跑拍要等上一拍的管子全部通过角色，之后才正式切换成跑跳模式。
+	// 等待期间玩家仍然可以拍翅膀，不会被突然禁用的操作害死。
+	if b.Run != nil {
+		s.pipes.SetSpawning(false)
+		if !d.runLive {
+			if s.pipes.AnyAhead(s.player.X) {
+				d.left = 1
+				return
+			}
+			d.runLive = true
+			d.left = 1
+		}
+	} else {
+		d.runLive = false
+		s.pipes.SetSpawning(true)
+	}
+
 	d.ticks++
 
 	if d.left > 0 {
 		switch {
-		case b.Pattern == nil:
+		case b.Pattern == nil && b.Run == nil:
 			// 纯过渡拍：内容瞬间排完，剩下交给 ready 判断空窗。
 			d.left = 0
+		case b.Run != nil:
+			if s.run.CanQueue() {
+				reps := b.Repeats
+				if reps <= 0 {
+					reps = 1
+				}
+				s.run.Queue(*b.Run, reps)
+				d.left = 0
+			}
 		case s.pipes.CanQueue():
 			reps := b.Repeats
 			if reps <= 0 {
@@ -163,11 +209,15 @@ func (d *Director) ready(s *playScene, b *Beat) bool {
 	if b.HoldTicks > 0 && d.ticks < b.HoldTicks {
 		return false
 	}
+	if b.Run != nil {
+		return s.run.Idle(s.player.X)
+	}
 	return s.pipes.Idle()
 }
 
 // next 推进到下一拍；本幕播完就进入下一幕；整张剧本播完就标记结束。
 func (d *Director) next(s *playScene) {
+	d.runLive = false
 	if d.beat+1 < len(d.acts[d.act].Beats) {
 		d.beat++
 		d.enterBeat(s)
@@ -191,7 +241,8 @@ func (d *Director) enterBeat(s *playScene) {
 	b := &d.acts[d.act].Beats[d.beat]
 	d.ticks = 0
 	d.left = 0
-	if b.Pattern != nil {
+	d.runLive = false
+	if b.Pattern != nil || b.Run != nil {
 		d.left = 1 // 这一拍的内容还没排出去
 	}
 	if b.LavaTarget > 0 && s.lava != nil {

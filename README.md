@@ -27,7 +27,7 @@ go build -o ebiten-flappy-demo.exe .
 
 | 操作 | 按键 |
 | --- | --- |
-| 拍翅膀 / 开始 / 确认菜单选项 | 鼠标左键、触摸、`Space`、`Enter`、`↑`、`W` |
+| 拍翅膀 / 跳跃 / 开始 / 确认菜单选项 | 鼠标左键、触摸、`Space`、`Enter`、`↑`、`W` |
 | 切换菜单选项 | `←` / `→` 或 `A` / `D`，也可以直接点击按钮 |
 | 暂停 / 继续 | `Esc` 打开暂停菜单；在暂停菜单里再按一次 `Esc` 继续游戏 |
 | 切换难度（标题画面） | `←` / `→` 或 `A` / `D`，也可以直接点难度按钮开始 |
@@ -35,6 +35,9 @@ go build -o ebiten-flappy-demo.exe .
 | 显示调试信息（FPS/TPS、碰撞盒） | `F1` |
 | 返回主界面 / 退出游戏 | 暂停菜单里选择 `MAIN MENU` / `QUIT`；失败/通关画面选择 `RESTART` / `QUIT` |
 
+> 飞行段按一次拍一次翅膀；**奔跑段**（HUD 显示 `RUN & HOP`）只有踩在地上时按才起跳，
+> 空中再按无效。跳过一块地面岩石得 1 分。落地前 `RunJumpBufferTicks` 内按下的跳跃会保留到落地瞬间。
+>
 > 界面文字使用英文：内置的像素字体 PressStart2P 只包含 ASCII 字形。
 > 想显示中文，需要在 `internal/assets` 里换成支持中文的字体（例如 M+ 或思源黑体）。
 
@@ -47,6 +50,7 @@ go build -o ebiten-flappy-demo.exe .
 | --- | --- |
 | 管子 | 扣半颗心，播放受伤音效 |
 | 横向飞石 | 扣半颗心，播放受伤音效 |
+| 奔跑段的地面岩石 | 扣半颗心，播放受伤音效 |
 | 天花板 | 扣半颗心，角色被贴回屏幕内 |
 | 普通地面 | 不扣血，角色被托在地面上 |
 | 熔岩地面 | 扣半颗心，角色被托在地面上 |
@@ -66,14 +70,19 @@ go build -o ebiten-flappy-demo.exe .
 屏幕底部始终铺满一条连续滚动的地面（`ground.go`）：贴图 80x40，由
 `tools/gen_ground.py` 程序化生成，横向平铺时没有接缝，也不会出现缺口。
 
-一局由 [`internal/game/script.go`](internal/game/script.go) 的剧本驱动，分四幕、约 50 根管子：
+一局由 [`internal/game/script.go`](internal/game/script.go) 的剧本驱动，分四幕、约 52 根管子，
+外加两段奔跑段的 7 块地面岩石（约 75 秒）：
 
 | 幕 | 主题 | 机制 |
 | --- | --- | --- |
-| ACT 1 SKY | 天空 | 大缝隙 → 阶梯 → 呼吸缝 |
-| ACT 2 CLOUDS | 云层 | 一高一低 → 双连击 → 摇摆的管子 |
+| ACT 1 SKY | 天空 | 大缝隙 → 阶梯 → 呼吸缝 → **落地奔跑** |
+| ACT 2 CLOUDS | 云层 | 一高一低 → 双连击 → 摇摆的管子 → **落地奔跑（更密）** |
 | ACT 3 CAVE | 熔岩洞 | 收窄走廊 → 摇摆石钟乳 → 横向飞石 |
 | ACT 4 LAVA | 熔岩湖 | 熔岩上涨 + 高位石柱 → 逃生 |
+
+> 天空和云层两幕的收尾各有一段**奔跑段**：没有管子，角色落回草地，只能用跳跃越过一排岩石。
+> 这段时间空中不能拍翅膀（只有踩在地上才能起跳），所以会真正用到 14 帧的奔跑动画。
+> 每越过一块岩石得 1 分，HUD 会显示 `RUN & HOP` 提示。
 
 - 导演（`director.go`）按「幕 → 拍」播放剧本：每一拍排一组手写模式，排完后等屏幕右边缘
   空出 `BreatheClearance` 像素再进入下一拍，节奏自带呼吸感；幕之间还能插入没有管子的
@@ -95,7 +104,10 @@ go build -o ebiten-flappy-demo.exe .
   无法躲避，所以改成沿固定高度横飞——玩家只要在它经过时位于上方或下方即可。
 - 第四幕的熔岩会上涨（`lava.go`）：只在没有管子的喷发拍上涨，并且有安全下限，
   永远不会淹没玩家还需要穿过的缝隙；被熔岩埋掉的管身不再参与碰撞。
-- 熔岩洞会逐渐压暗，只留角色周围一块亮区；角色、火焰与 HUD 不参与压暗。
+- 熔岩洞**不再整体压暗**：这是被熔岩照亮的洞窟，而不是需要提灯的黑山洞。
+  底部熔岩提供暖光，石钟乳、余烬和火焰都保持清晰可读。
+- 上涨的熔岩使用**独立的一套流动贴图**（运行时生成的 6 帧无缝纹理，见 `assets/lava.go`），
+  不和地面的 `ground_lava.png`（冷却岩壳）复用素材；表面还有一条随熔岩流动起伏的亮边。
 - 当前幕名显示在分数正下方；剧本播完即通关，复用结束画面的菜单。
 - 管子的空隙范围已经扣除了地面高度，保证空隙下边缘始终留在地面之上。
 
@@ -132,6 +144,7 @@ ebiten-flappy-demo/
 └── internal/
     ├── assets/
     │   ├── assets.go            go:embed 加载贴图与字体
+    │   ├── lava.go              运行时生成上涨熔岩的流动帧（无缝可平铺）
     │   ├── images/              运行时贴图（嵌入二进制），按用途分组
     │   │   ├── background/      天空、洞窟背景、云朵
     │   │   ├── environment/     土管、地面、熔岩、石钟乳、路牌、火苗
@@ -151,8 +164,9 @@ ebiten-flappy-demo/
     │   ├── director.go          关卡导演：按「幕 → 拍」播放剧本
     │   ├── script.go            四幕剧本与全部手写模式
     │   ├── pattern.go           模式数据结构（PipeSpec / Pattern / Tuning）与可达性校验
+    │   ├── run.go               奔跑段：地面岩石、生成队列与跳跃校验
     │   ├── rubble.go            第三幕的横向飞石
-    │   ├── lava.go              第四幕上涨的熔岩
+    │   ├── lava.go              第四幕上涨的熔岩（流动帧 + 起伏表面）
     │   ├── difficulty.go        难度模式与卷动速度曲线
     │   ├── display.go           显示模式（窗口 / 全屏）
     │   ├── health.go            血量、护盾、无敌时间与熔岩灼烧
@@ -207,6 +221,9 @@ ebiten-flappy-demo/
   下落越快越靠后。动作和运动完全同步，也不会出现「站着不动还在挥手」的违和感。
 - **地面奔跑**：`assets.PlayerRunFrames` 是 14 帧的跑步循环，`RunFrame` 每 `RunFrameTicks` 个
   tick 换一帧、跑完一圈从头再来。世界一直在向左滚动，角色看起来就像沿着地面奔跑；一起跳立刻换回飞行姿态。
+  奔跑动画用只在地面上增长的 `runTicks` 驱动：起跳后脚步停住，落地再从第 0 帧开始。
+  天空/云层两幕收尾的**奔跑段**会强制使用这套动画——那里空中不能拍翅膀，只有落地才能起跳
+  （`RunJumpVelocity`），玩家必须连续跳过一排地面岩石。
 
 两套帧图都缩放到 77x75 的同一块画布上，所以落地、起跳时角色不会跳位。
 新增飞行帧只需把图片按顺序放进 `images/player/`，并把 `assets.PlayerFrameCount` 改成新数量；
@@ -253,14 +270,19 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 主角的 14 张飞行帧 `images/player/feibi_fly0.png` ~ `images/player/feibi_fly13.png` 与 14 张奔跑帧
 `images/player/feibi_run0.png` ~ `images/player/feibi_run13.png`，分别取自 `source/feibi_fly_sheet.png`
 和 `source/feibi_run_sheet.png`，抠图后统一缩放到 77x75 作为运行时版本。
-熔岩洞背景 `images/background/cave_bg.png` 来自一张 AI 概念图：裁掉地面以下的部分后
-缩放到 640x320 并整体压暗，高清版本见 `source/cave_bg.png`。
+熔岩洞背景 `images/background/cave_bg.png` 来自一张 AI 概念图：缩放到 640x320，
+保留底部的熔岩暖光；运行时**不再叠加整屏压暗**（只在洞口滑入时压暗左侧一小段天空，
+避免生硬的竖线）。高清版本见 `source/cave_bg.png`。
 两张地面贴图 `images/environment/ground_normal.png` / `images/environment/ground_lava.png`、
 石钟乳 `images/environment/stalactite_tip.png`（石钟乳和石笋共用这一张）、
 焦黑过渡带 `images/environment/lava_edge.png`、路牌 `images/environment/signpost.png`、
 3 帧火苗 `images/environment/lava_flame0~2.png` 和云朵 `images/background/cloud0~1.png`
 都由 `tools/gen_ground.py` 直接生成（无需任何外部素材）。
 修改脚本里的配色后运行 `py -3 tools/gen_ground.py` 即可重新生成（需要 Pillow）。
+
+上涨熔岩的流动帧（6 张 64x64 的无缝纹理）不占用图片文件，而是在 `internal/assets/lava.go`
+里用整数频率的正弦噪声在运行时现算：频率取整数保证左右、上下都能无缝平铺，每帧推进固定相位，
+播放起来就是缓慢流动的熔岩。它和地面用的 `ground_lava.png` 是两套完全不同的素材。
 `source/ground_normal_alt.png` / `ground_lava_alt.png` 是备用纹理（当前未使用）。
 `source/` 子目录不参与 embed，避免把高清原图打进二进制。
 
@@ -304,7 +326,13 @@ speed = min(该难度上限, ScrollSpeed + ScrollSpeedGain*提速倍数*ln(1+tic
 | `ClimbRate` | 持续爬升速率（像素/tick），用于校验高度差 | 3.1 |
 | `RubbleExtraSpeed` | 飞石相对卷动的额外速度 | 1.0 |
 | `RubbleMargin` | 飞石与角色之间要求的安全边距 | 8 |
-| `CaveDarkAlpha` / `CaveLightRadius` | 熔岩洞压暗强度 / 亮区尺寸 | 0.55 / 190 |
+| `RunJumpVelocity` | 奔跑段的起跳初速度（比拍翅膀更高） | -8.2 |
+| `RunMinSpeed` / `RunMaxSpeed` | 奔跑段的世界速度区间（太慢跳不过去，太快来不及落地） | 3.4 / 5.0 |
+| `RunHitScale` | 奔跑段碰撞盒宽度相对贴图的比例（宽容判定） | 0.6 |
+| `RunJumpBufferTicks` | 落地前按下的跳跃保留多久（起跳缓冲） | 6 |
+| `MaxRunHazardH` / `MaxRunHazardW` | 地面岩石的最大高度 / 宽度 | 28 / 30 |
+| `MinRunSpacing` | 相邻地面岩石的最小间距（落地后的调整时间） | 240 |
+| `LavaFlowFrameTicks` | 上涨熔岩流动动画每帧持续时间（tick） | 8 |
 | `LavaRiseMinTop` | 熔岩面能升到的最高位置（越小越高） | 215 |
 | `LavaGapClearance` | 熔岩面与还需穿越的缝隙之间保留的距离 | 20 |
 | `LavaBurnTicks` / `LavaBurnDamage` | 灼烧冷却（tick）/ 每次扣多少半心 | 18 / 1 |
@@ -332,7 +360,8 @@ go test ./...
 被熔岩淹没的管身不再碰撞、熔岩的安全下限不会堵死缝隙），道具（护盾吸收碰撞、回血封顶、
 缩小下限、出现条件与拾取），随存活时间提升的卷动速度（对数增长、增速逐渐放缓、始终不超过上限），
 难度曲线（两种模式同起点、困难提速 3 倍且上限为普通的 1.4 倍），剧本校验（缝隙、间距、
-高度差、飞石通道全部可达），以及标题画面的按钮布局、显示模式选择、暂停/失败菜单的选项切换。
+高度差、飞石通道全部可达），奔跑段（岩石生成、计分、碰撞、模式校验、空中不能起跳），
+以及标题画面的按钮布局、显示模式选择、暂停/失败菜单的选项切换。
 
 还有一个「自动驾驶」端到端测试：用简单的「朝空隙中心飞、低了就拍」控制器无伤跑完整张剧本，
 它同时覆盖了摇摆管子、横向飞石与熔岩上涨——只要关卡设计出现死局，这个测试就会立刻失败。

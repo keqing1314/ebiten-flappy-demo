@@ -2,7 +2,6 @@ package game
 
 import (
 	"image/color"
-	"math"
 	"math/rand/v2"
 	"strconv"
 	"time"
@@ -17,18 +16,23 @@ type playScene struct {
 	pipes  *PipeField
 	rubble *RubbleField
 	lava   *LavaRise
+	run    RunField // 奔跑段的地面障碍
 	health *Health
 	ground Ground     // 铺满屏幕底部的地面
 	embers *Embers    // 熔岩洞背景里飘动的余烬粒子
+	dust   DustField  // 奔跑、落地时扬起的尘土
 	rng    *rand.Rand // 道具生成用的随机数发生器
 	ticks  int        // 场景已经运行了多少个 tick，用于制作闪烁动画
+
+	// runTicks 只在角色踩在地面上时增长，让奔跑动画在跳跃时停住脚。
+	runTicks    int
+	wasGrounded bool // 上一 tick 是否站在地面上，用来在落地时扬一团尘土
+	jumpBuffer  int  // 奔跑段的起跳缓冲剩余 tick
 
 	// director 决定这一局什么时候排哪一组管子、什么时候换地面。
 	director *Director
 	// tuning 是当前难度的模式缩放（剧本本身与难度无关）。
 	tuning Tuning
-	// darkness 是熔岩洞的压暗程度（0~1），进场时逐渐加深。
-	darkness float64
 }
 
 // newPlayScene 开始新的一局。
@@ -95,7 +99,18 @@ func newPlaySceneFrom(g *Game, act int) *playScene {
 	// 分数退回本幕开头，避免「从中间重开反而分数更高」。
 	s.pipes.score = s.director.BaseScore()
 	s.rubble.Clear()
+	s.run.Clear()
 	return s
+}
+
+// inRunMode 报告当前是否处在奔跑段（空中不能再拍翅膀）。
+func (s *playScene) inRunMode() bool {
+	return s.director != nil && s.director.RunMode()
+}
+
+// score 返回本局的综合得分：穿过的管子 + 跳过的地面障碍。
+func (s *playScene) score() int {
+	return s.pipes.Score() + s.run.Score()
 }
 
 // Update 推进一个 tick 的游戏逻辑。
@@ -103,30 +118,54 @@ func (s *playScene) Update(g *Game) error {
 	s.ticks++
 	s.health.Update()
 
-	// 1. 处理输入：按一次跳一次。
+	// 1. 处理输入：飞行段按一次拍一次翅膀；
+	//    奔跑段只有踩在地上才能起跳，空中再按无效——这是跑跳模式的关键。
+	//    空中按下的跳跃会保留 RunJumpBufferTicks 个 tick，落地瞬间自动触发。
 	if g.input.JumpJustPressed() {
-		s.player.Jump()
-		g.sfx.Jump()
+		if s.inRunMode() {
+			s.jumpBuffer = RunJumpBufferTicks
+		} else {
+			s.player.Jump()
+			g.sfx.Jump()
+		}
+	}
+	if s.inRunMode() {
+		if s.jumpBuffer > 0 && s.player.Grounded {
+			s.player.JumpWith(RunJumpVelocity)
+			g.sfx.Jump()
+			s.jumpBuffer = 0
+		} else if s.jumpBuffer > 0 {
+			s.jumpBuffer--
+		}
+	} else {
+		s.jumpBuffer = 0
 	}
 
 	// 2. 推进物理模拟与场景卷动。顺序很重要：
 	//    先让角色运动，再让管子运动并判定碰撞，保证两者用的是同一时刻的状态。
 	s.player.Update()
-	scoreBefore := s.pipes.Score()
+	pipeScoreBefore := s.pipes.Score()
+	runScoreBefore := s.run.Score()
 	s.pipes.Update(s.player.X)
-	score := s.pipes.Score()
-	if score > scoreBefore {
-		g.sfx.Score()
-	}
 
 	// 3. 导演决定这一拍要不要排新管子、要不要换幕。
 	if s.director != nil {
 		s.director.Update(s)
 	}
 
+	// 奔跑段把速度夹在 [RunMinSpeed, RunMaxSpeed]：
+	// 太慢会跳不过去，太快会刚落地就撞上下一块石头。
 	speed := s.pipes.Speed()
+	if s.inRunMode() {
+		speed = min(max(speed, RunMinSpeed), RunMaxSpeed)
+	}
 	s.ground.Update(speed)
 	s.rubble.Update(speed)
+	s.run.Update(speed, s.player.X)
+
+	if s.pipes.Score() > pipeScoreBefore || s.run.Score() > runScoreBefore {
+		g.sfx.Score()
+	}
 
 	// 4. 熔岩的安全下限：不许淹没玩家还需要穿过的缝隙。
 	//    这个约束让「熔岩什么时候能涨、能涨多高」随局面自动成立，不需要人工校验每一拍。
@@ -147,7 +186,6 @@ func (s *playScene) Update(g *Game) error {
 	s.lava.Update()
 
 	s.embers.Update(s.ground.LavaStart(), s.ground.HasLava())
-	s.updateDarkness()
 
 	// 洞口还露在画面里时（过渡期）保持干净：清掉已经进入熔岩区域的障碍物。
 	// 暂停生成由导演负责，这里只负责「已经存在」的管子。
@@ -189,9 +227,24 @@ func (s *playScene) Update(g *Game) error {
 		}
 	}
 
-	// 7. 受伤判定：撞到管子 / 飞石、顶到天花板也会扣一次血
+	// 尘土只是画面反馈：奔跑时持续扬起小颗粒，落地时补一团。
+	s.dust.Update()
+	if s.player.Grounded {
+		bottom := s.player.Rect().Bottom()
+		s.runTicks++
+		if !s.wasGrounded {
+			s.runTicks = 0
+			s.dust.Spawn(s.player.X+body.W/2, bottom, 6)
+		} else if s.inRunMode() && s.ticks%6 == 0 {
+			s.dust.Spawn(s.player.X+body.W*0.2, bottom, 1)
+		}
+	}
+	s.wasGrounded = s.player.Grounded
+
+	// 7. 受伤判定：撞到管子 / 飞石 / 地面岩石、顶到天花板也会扣一次血
 	//    （有头盔时先消耗头盔的免疫次数，不扣心血）。
-	if s.pipes.Collides(body) || s.rubble.Collides(body) {
+	//    奔跑段用更窄的 RunRect，给连续跳跃留出合理的容错。
+	if s.pipes.Collides(body) || s.rubble.Collides(body) || s.run.Collides(s.player.RunRect()) {
 		hurt = true
 	}
 	if body.Y < 0 {
@@ -226,14 +279,14 @@ func (s *playScene) Update(g *Game) error {
 	if dead {
 		// 最后一击不再播受伤音效，换成死亡音效，避免两个声音叠在一起。
 		g.sfx.Die()
-		g.recordBest(score)
+		g.recordBest(s.score())
 		g.switchTo(newGameOverScene(s, cause))
 		return nil
 	}
 
 	// 8. 整张剧本播完 = 通关。
 	if s.director != nil && s.director.Done() {
-		g.recordBest(score)
+		g.recordBest(s.score())
 		g.switchTo(newClearScene(s))
 		return nil
 	}
@@ -241,29 +294,18 @@ func (s *playScene) Update(g *Game) error {
 	return nil
 }
 
-// updateDarkness 让熔岩洞的压暗程度平滑变化。
-func (s *playScene) updateDarkness() {
-	target := 0.0
-	if s.ground.HasLava() {
-		target = 1
-	}
-	step := 1.0 / CaveDarkFadeTicks
-	switch {
-	case s.darkness < target:
-		s.darkness = math.Min(target, s.darkness+step)
-	case s.darkness > target:
-		s.darkness = math.Max(target, s.darkness-step)
-	}
-}
-
 func (s *playScene) Draw(g *Game, screen *ebiten.Image) {
 	s.drawWorld(g, screen)
-	s.drawDarkness(screen)
 
 	// 分数显示在顶部中央，幕名在分数下方，血条（以及头盔）在左上角。
-	drawTextCentered(screen, strconv.Itoa(s.pipes.Score()), g.fontLarge, 12, color.White)
+	drawTextCentered(screen, strconv.Itoa(s.score()), g.fontLarge, 12, color.White)
 	if name := s.actName(); name != "" {
 		drawTextCentered(screen, name, g.fontSmall, 50, color.White)
+	}
+	// 奔跑段是「落地才能跳」的特殊模式，给玩家一个明确的提示。
+	if s.inRunMode() {
+		drawTextCentered(screen, "RUN & HOP", g.fontSmall, 70,
+			color.RGBA{R: 0xff, G: 0xd7, B: 0x80, A: 0xff})
 	}
 	s.drawHearts(g, screen)
 	s.drawShield(g, screen)
@@ -271,33 +313,6 @@ func (s *playScene) Draw(g *Game, screen *ebiten.Image) {
 	if g.debug {
 		s.drawDebug(screen)
 	}
-}
-
-// drawDarkness 把熔岩洞压暗，只留角色周围一块亮区。
-// 用四块矩形拼出一个「灯箱」，比逐像素做径向遮罩便宜得多，也更符合像素风。
-func (s *playScene) drawDarkness(screen *ebiten.Image) {
-	if s.darkness <= 0.01 {
-		return
-	}
-	alpha := uint8(CaveDarkAlpha * s.darkness * 255)
-	if alpha == 0 {
-		return
-	}
-
-	body := s.player.Rect()
-	cx, cy := body.X+body.W/2, body.Y+body.H/2
-	const litW, litH = 260.0, 200.0
-
-	left := math.Max(cx-litW/2, 0)
-	right := math.Min(cx+litW/2, ScreenWidth)
-	top := math.Max(cy-litH/2, 0)
-	bottom := math.Min(cy+litH/2, ScreenHeight)
-
-	dark := color.RGBA{A: alpha}
-	vector.FillRect(screen, 0, 0, ScreenWidth, float32(top), dark, false)
-	vector.FillRect(screen, 0, float32(bottom), ScreenWidth, float32(ScreenHeight-bottom), dark, false)
-	vector.FillRect(screen, 0, float32(top), float32(left), float32(bottom-top), dark, false)
-	vector.FillRect(screen, float32(right), float32(top), float32(ScreenWidth-right), float32(bottom-top), dark, false)
 }
 
 // drawWorld 只绘制「游戏世界」本身（背景、管子、道具、角色），不画 HUD。
@@ -342,9 +357,13 @@ func (s *playScene) drawWorld(g *Game, screen *ebiten.Image) {
 	// 地面画在管子之后，盖住伸进地面的那一段；
 	// 上涨的熔岩再盖住地面和已经被淹没的管子，所以它必须画在地面之后。
 	s.ground.Draw(screen, g.assets.GroundNormal, g.assets.GroundLava, g.assets.LavaEdge, g.assets.LavaFlames)
-	s.lava.Draw(screen, g.assets.GroundLava, g.assets.LavaFlames, s.ground.Offset())
-	// 路牌和角色再依次画上去。
+	// 上涨的熔岩用自己的一套流动贴图，而不是复用地面那张冷却岩壳。
+	s.lava.Draw(screen, g.assets.LavaFlow, g.assets.LavaFlames, s.ground.Offset())
+	// 奔跑段的岩石障碍坐在地面上，必须画在地面之后。
+	s.run.Draw(screen)
+	// 路牌、尘土和角色再依次画上去。
 	s.drawLevelSign(g, screen)
+	s.dust.Draw(screen)
 	s.player.Draw(screen, s.playerImage(g), s.playerAlpha())
 }
 
@@ -409,7 +428,8 @@ func (s *playScene) drawLevelSign(g *Game, screen *ebiten.Image) {
 func (s *playScene) playerImage(g *Game) *ebiten.Image {
 	if s.player.Grounded && len(g.assets.PlayerRunFrames) > 0 {
 		frames := g.assets.PlayerRunFrames
-		return frames[RunFrame(s.ticks, len(frames))]
+		// 用只在地面上增长的 runTicks：起跳后脚步停住，落地再从第 0 帧开始。
+		return frames[RunFrame(s.runTicks, len(frames))]
 	}
 	frames := g.assets.PlayerFrames
 	return frames[s.player.Frame(len(frames))]

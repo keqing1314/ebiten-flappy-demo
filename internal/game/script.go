@@ -95,7 +95,7 @@ var (
 	patternRubbleRun = Pattern{
 		Name: "rubbleRun",
 		Pipes: []PipeSpec{
-			{Spacing: 320, Center: 160, Gap: 180},
+			{Spacing: 320, Center: 160, Gap: 200},
 			// 飞石挂在第二根管子上：生成时位于前一根与它之间，压住上方通道。
 			{Spacing: 320, Center: 190, Gap: 180, Rubble: []RubbleSpec{{OffsetPx: 160, Y: 100}}},
 			{Spacing: 320, Center: 190, Gap: 180},
@@ -110,6 +110,26 @@ var (
 				{OffsetPx: 120, Y: 85},
 				{OffsetPx: 260, Y: 275},
 			}},
+		},
+	}
+
+	// 奔跑段：天空/云层这两幕的收尾，角色落回草地，用跳跃越过一排岩石。
+	// 岩石的高度和宽度都控制在一次跳跃能稳稳越过的范围内（见 Validate）。
+	runMeadowDash = RunPattern{
+		Name: "meadowDash",
+		Hazards: []RunSpec{
+			{Spacing: 260, W: 24, H: 22},
+			{Spacing: 280, W: 26, H: 24},
+			{Spacing: 260, W: 24, H: 20},
+		},
+	}
+	runCloudDash = RunPattern{
+		Name: "cloudDash",
+		Hazards: []RunSpec{
+			{Spacing: 250, W: 26, H: 24},
+			{Spacing: 250, W: 26, H: 28},
+			{Spacing: 260, W: 24, H: 24},
+			{Spacing: 250, W: 26, H: 28},
 		},
 	}
 
@@ -149,6 +169,9 @@ var gameScript = []Act{
 			{Name: "stairs", Pattern: &patternStairUp},
 			{Name: "breathe"},
 			{Name: "squeeze", Pattern: &patternBreatheGap, Repeats: 2},
+			// 第一幕收尾：落到草地跑一段，熟悉「落地才能跳」的节奏。
+			{Name: "breathe"},
+			{Name: "dash", Run: &runMeadowDash},
 		},
 	},
 	{
@@ -161,6 +184,9 @@ var gameScript = []Act{
 			{Name: "burst", Pattern: &patternDoubleTight},
 			{Name: "breathe"},
 			{Name: "wave", Pattern: &patternSwaying, Repeats: 2},
+			// 第二幕收尾：更密的岩石，连续跳跃的节奏更快。
+			{Name: "breathe"},
+			{Name: "dash", Run: &runCloudDash},
 		},
 	},
 	{
@@ -213,6 +239,15 @@ func validateScript(acts []Act, t Tuning) error {
 
 	for _, a := range acts {
 		for _, b := range a.Beats {
+			if b.Run != nil {
+				// 奔跑段必须落在安全地面上，否则「落地才能跳」会变成持续灼烧。
+				if a.Ground != GroundNormal {
+					return fmt.Errorf("%s/%s: 奔跑段只能放在普通地面幕", a.Name, b.Name)
+				}
+				if err := b.Run.Validate(); err != nil {
+					return fmt.Errorf("%s/%s: %w", a.Name, b.Name, err)
+				}
+			}
 			if b.Pattern == nil {
 				continue
 			}

@@ -590,6 +590,143 @@ func TestRunFrameLoops(t *testing.T) {
 	}
 }
 
+func TestRunFieldSpawnsAndScores(t *testing.T) {
+	var f RunField
+	f.Queue(RunPattern{
+		Name: "test",
+		Hazards: []RunSpec{
+			{W: 24, H: 24},
+			{Spacing: 240, W: 26, H: 28},
+		},
+	}, 1)
+
+	// 第一块障碍立即生成在屏幕右边缘。
+	f.Update(4, PlayerX)
+	if got := len(f.Items()); got != 1 {
+		t.Fatalf("第一块障碍应立即生成, 实际 %d 块", got)
+	}
+
+	// 持续推进到队列清空、所有障碍都越过角色。
+	for i := 0; i < 600 && !f.Idle(PlayerX); i++ {
+		f.Update(4, PlayerX)
+	}
+	if !f.Idle(PlayerX) {
+		t.Fatal("障碍应当全部越过角色并且队列清空")
+	}
+	if got := f.Score(); got != 2 {
+		t.Fatalf("越过 2 块障碍应得 2 分, 实际 %d", got)
+	}
+}
+
+func TestRunFieldCollides(t *testing.T) {
+	var f RunField
+	f.spawn(RunSpec{W: 26, H: 30})
+	h := f.Items()[0]
+
+	if !f.Collides(h.Rect()) {
+		t.Fatal("障碍自身的碰撞盒应当判定为碰撞")
+	}
+	if f.Collides(Rect{X: h.X - 60, Y: h.Y, W: 20, H: h.H}) {
+		t.Fatal("障碍左侧的矩形不应判定为碰撞")
+	}
+	if f.Collides(Rect{X: h.X, Y: h.Y - 60, W: h.W, H: 20}) {
+		t.Fatal("障碍上方的矩形不应判定为碰撞")
+	}
+}
+
+func TestRunPatternValidate(t *testing.T) {
+	ok := RunPattern{
+		Name: "ok",
+		Hazards: []RunSpec{
+			{W: 24, H: 24},
+			{Spacing: 240, W: 26, H: 28},
+		},
+	}
+	if err := ok.Validate(); err != nil {
+		t.Fatalf("合法模式不应报错: %v", err)
+	}
+
+	tooTall := RunPattern{Hazards: []RunSpec{{W: 24, H: MaxRunHazardH + 1}}}
+	if err := tooTall.Validate(); err == nil {
+		t.Fatal("过高的障碍应当被拒绝")
+	}
+
+	tooClose := RunPattern{Hazards: []RunSpec{
+		{W: 24, H: 20},
+		{Spacing: MinRunSpacing - 1, W: 24, H: 20},
+	}}
+	if err := tooClose.Validate(); err == nil {
+		t.Fatal("间距过近的障碍应当被拒绝")
+	}
+}
+
+func TestRunModeOnlyJumpsWhenGrounded(t *testing.T) {
+	s := newTestPlayScene(3)
+	// 一个不会结束的奔跑拍：runLive 保持为 true，输入处理会走奔跑段分支。
+	s.director = &Director{
+		acts:    []Act{{Beats: []Beat{{Run: &RunPattern{}, HoldTicks: 1000}}}},
+		runLive: true,
+	}
+	g := newTestGame()
+
+	// 空中按键不应产生拍翅膀效果。
+	s.player.Y = 80
+	s.player.VelY = 4
+	s.player.Grounded = false
+	g.input.jumpPressed = true
+	if err := s.Update(g); err != nil {
+		t.Fatal(err)
+	}
+	if s.player.VelY < 0 {
+		t.Fatalf("奔跑段的空中不应能起跳, VelY = %v", s.player.VelY)
+	}
+
+	// 落到地面后按键应当起跳，并且离开地面。
+	s.player.Y = GroundTop - s.player.H
+	s.player.VelY = 0
+	s.player.Grounded = true
+	g.input.jumpPressed = true
+	if err := s.Update(g); err != nil {
+		t.Fatal(err)
+	}
+	if s.player.VelY >= 0 {
+		t.Fatalf("踩在地面上时应当起跳, VelY = %v", s.player.VelY)
+	}
+	if s.player.Grounded {
+		t.Fatal("起跳后不应还判定为在地面上")
+	}
+}
+
+func TestRunJumpBufferTriggersOnLanding(t *testing.T) {
+	s := newTestPlayScene(3)
+	s.director = &Director{
+		acts:    []Act{{Beats: []Beat{{Run: &RunPattern{}, HoldTicks: 1000}}}},
+		runLive: true,
+	}
+	g := newTestGame()
+
+	// 角色离地 1px、正在下落时按下跳跃：本 tick 不会起跳，但会留下缓冲。
+	s.player.Y = GroundTop - s.player.H - 1
+	s.player.VelY = 1
+	s.player.Grounded = false
+	g.input.jumpPressed = true
+	if err := s.Update(g); err != nil {
+		t.Fatal(err)
+	}
+	if s.player.VelY < 0 {
+		t.Fatal("空中按下跳跃时不应立刻起跳")
+	}
+
+	// 下一 tick 已经落地，缓冲应当把这次按键兑现成起跳。
+	g.input.jumpPressed = false
+	if err := s.Update(g); err != nil {
+		t.Fatal(err)
+	}
+	if s.player.VelY >= 0 {
+		t.Fatalf("落地缓冲没有触发, VelY = %v", s.player.VelY)
+	}
+}
+
 func TestEmbersOnlyShowInsideLavaCave(t *testing.T) {
 	e := NewEmbers(1)
 
@@ -1291,7 +1428,12 @@ func TestScriptPlaysThrough(t *testing.T) {
 	for i := 0; i < 30000 && !s.director.Done(); i++ {
 		s.pipes.Update(PlayerX)
 		s.director.Update(s)
-		s.ground.Update(s.pipes.Speed())
+		speed := s.pipes.Speed()
+		if s.director.RunMode() {
+			speed = min(max(speed, RunMinSpeed), RunMaxSpeed)
+		}
+		s.ground.Update(speed)
+		s.run.Update(speed, PlayerX)
 		s.lava.Update()
 		seen[s.director.ActName()] = true
 	}
@@ -1306,6 +1448,9 @@ func TestScriptPlaysThrough(t *testing.T) {
 
 	if got, want := s.pipes.Score(), scriptPipeCount(gameScript); got != want {
 		t.Fatalf("通关分数 %d, 期望剧本里的 %d 根管子", got, want)
+	}
+	if got, want := s.run.Score(), scriptRunHazardCount(gameScript); got != want {
+		t.Fatalf("奔跑段得分 %d, 期望剧本里的 %d 块岩石", got, want)
 	}
 	if len(s.pipes.Pipes()) != 0 {
 		t.Fatalf("结束后不应残留管子, 实际 %d 根", len(s.pipes.Pipes()))
@@ -1327,6 +1472,23 @@ func scriptPipeCount(acts []Act) int {
 				reps = 1
 			}
 			n += len(b.Pattern.Pipes) * reps
+		}
+	}
+	return n
+}
+
+func scriptRunHazardCount(acts []Act) int {
+	n := 0
+	for _, a := range acts {
+		for _, b := range a.Beats {
+			if b.Run == nil {
+				continue
+			}
+			reps := b.Repeats
+			if reps <= 0 {
+				reps = 1
+			}
+			n += len(b.Run.Hazards) * reps
 		}
 	}
 	return n
@@ -1417,8 +1579,9 @@ func TestDirectorCheckpoint(t *testing.T) {
 	if !ok || act != 2 {
 		t.Fatalf("第三幕应当可以从第三幕重开, 实际 act=%d ok=%v", act, ok)
 	}
-	if got, want := d.BaseScore(), 29; got != want {
-		t.Fatalf("第三幕的起始分 %d, 期望前两幕的 %d 根管子", got, want)
+	// 前两幕 = 29 根管子 + 7 块地面岩石（第一幕 3 块、第二幕 4 块）。
+	if got, want := d.BaseScore(), 36; got != want {
+		t.Fatalf("第三幕的起始分 %d, 期望前两幕的 %d 分", got, want)
 	}
 }
 

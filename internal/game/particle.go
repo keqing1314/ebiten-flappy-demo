@@ -156,3 +156,60 @@ func (e *Embers) visibleCount() int {
 	}
 	return n
 }
+
+// dust 是奔跑、落地时扬起的短命尘土。
+type dust struct {
+	x, y          float64
+	vx, vy        float64
+	life, maxLife float64
+	size          float64
+}
+
+// DustField 管理一小团尘土粒子。它只是画面反馈，不参与任何碰撞。
+type DustField struct {
+	parts []dust
+}
+
+// Spawn 在 (x, y) 附近扬起 n 粒尘土。
+// 尘土整体向左飘，和不断向左卷动的世界保持一致的观感。
+func (d *DustField) Spawn(x, y float64, n int) {
+	for i := 0; i < n; i++ {
+		life := 16 + rand.Float64()*14
+		d.parts = append(d.parts, dust{
+			x:       x + (rand.Float64()-0.5)*10,
+			y:       y + (rand.Float64()-0.5)*4,
+			vx:      -0.6 - rand.Float64()*1.5,
+			vy:      -0.2 - rand.Float64()*0.8,
+			life:    life,
+			maxLife: life,
+			size:    1 + rand.Float64(),
+		})
+	}
+}
+
+// Update 推进粒子并回收寿命耗尽的那些。
+func (d *DustField) Update() {
+	alive := d.parts[:0]
+	for _, p := range d.parts {
+		p.life--
+		if p.life <= 0 {
+			continue
+		}
+		p.x += p.vx
+		p.y += p.vy
+		alive = append(alive, p)
+	}
+	d.parts = alive
+}
+
+// Draw 把尘土画成逐渐淡出的浅棕色小方块。
+func (d *DustField) Draw(dst *ebiten.Image) {
+	for _, p := range d.parts {
+		t := p.life / p.maxLife
+		if t <= 0 {
+			continue
+		}
+		clr := color.RGBA{R: 0xc9, G: 0xb2, B: 0x8c, A: uint8(120 * t)}
+		vector.FillRect(dst, float32(p.x), float32(p.y), float32(p.size), float32(p.size), clr, false)
+	}
+}

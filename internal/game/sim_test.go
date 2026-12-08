@@ -1,4 +1,4 @@
-﻿package game
+package game
 
 import (
 	"fmt"
@@ -39,15 +39,23 @@ func TestAutopilotSurvivesScript(t *testing.T) {
 				trace = trace[1:]
 			}
 			if jump {
-				s.player.Jump()
+				if s.director.RunMode() {
+					s.player.JumpWith(RunJumpVelocity)
+				} else {
+					s.player.Jump()
+				}
 			}
 			s.player.Update()
 			s.pipes.Update(s.player.X)
 			s.director.Update(s)
 
 			speed := s.pipes.Speed()
+			if s.director.RunMode() {
+				speed = min(max(speed, RunMinSpeed), RunMaxSpeed)
+			}
 			s.ground.Update(speed)
 			s.rubble.Update(speed)
+			s.run.Update(speed, s.player.X)
 
 			if s.lava.Active() {
 				floor := LavaRiseMinTop
@@ -85,9 +93,14 @@ func TestAutopilotSurvivesScript(t *testing.T) {
 					describePipes(s), joinTrace(trace))
 			}
 			if s.rubble.Collides(body) {
-				t.Fatalf("%s: 自动驾驶在 tick %d（%s）撞到了飞石\ncenter=%.1f velY=%.2f\n%s",
+				t.Fatalf("%s: 自动驾驶在 tick %d（%s）撞到了飞石\ncenter=%.1f velY=%.2f\n%s\n%s",
 					d.Name(), i, s.director.ActName(),
-					s.player.Y+s.player.H/2, s.player.VelY, describeRubble(s))
+					s.player.Y+s.player.H/2, s.player.VelY, describeRubble(s), joinTrace(trace))
+			}
+			if s.run.Collides(s.player.RunRect()) {
+				t.Fatalf("%s: 自动驾驶在 tick %d（%s）撞到了地面岩石\ncenter=%.1f velY=%.2f\n%s",
+					d.Name(), i, s.director.ActName(),
+					s.player.Y+s.player.H/2, s.player.VelY, describeRun(s))
 			}
 		}
 
@@ -119,6 +132,14 @@ func describeRubble(s *playScene) string {
 	return out
 }
 
+func describeRun(s *playScene) string {
+	out := "run:"
+	for _, h := range s.run.Items() {
+		out += fmt.Sprintf(" x=%.0f..%.0f h=%.0f grounded=%v", h.X, h.X+h.W, h.H, s.player.Grounded)
+	}
+	return out
+}
+
 func joinTrace(trace []string) string {
 	out := "trace:"
 	for _, line := range trace {
@@ -134,15 +155,33 @@ func joinTrace(trace []string) string {
 // 只要缝隙不小于 140（容错 ±32.5）就不会碰到边缘。
 func autopilotJump(s *playScene) (bool, float64) {
 	center := s.player.Y + s.player.H/2
+
+	// 奔跑段：只有踩在地上才能起跳。等岩石接近到角色右侧约 35px 时再跳，
+	// 让跳跃的最高点落在「岩石从角色身下穿过」的那一刻。
+	if s.director != nil && s.director.RunMode() {
+		if !s.player.Grounded {
+			return false, center
+		}
+		playerRight := s.player.X + s.player.W*s.player.Scale
+		next := math.Inf(1)
+		for _, h := range s.run.Items() {
+			if h.X+h.W < s.player.X {
+				continue
+			}
+			if h.X < next {
+				next = h.X
+			}
+		}
+		return next <= playerRight+35, center
+	}
+
 	target := 160.0
-	nextX := math.Inf(1)
 
 	for _, p := range s.pipes.Pipes() {
 		if p.X+PipeWidth < s.player.X {
 			continue
 		}
 		target = p.GapY + p.gap()/2
-		nextX = p.X
 		if p.WaveAmp != 0 && p.WaveLen > 0 {
 			// 摇摆的管子：瞄准「管子追上角色时」的空隙中心，而不是现在的位置。
 			// 高手也是这么读的——看的是运动的轨迹，不是当前帧。
@@ -155,10 +194,11 @@ func autopilotJump(s *playScene) (bool, float64) {
 	}
 
 	// 飞石在附近时，把目标限制在它允许的一侧（上方或下方）。
-	// 只处理「比下一根管子更早到达」的飞石：否则会为了躲更远的石头而偏离眼前的缝隙。
+	// 飞石比世界卷动更快，会从后面追上管子，所以不能只看「下一根管子之前的飞石」，
+	// 否则等它跑到眼前时已经来不及下沉了。这里统一看前方 260px 内的飞石。
 	const halfPlayer = 75.0 / 2
 	for _, r := range s.rubble.Items() {
-		if r.X+r.W < s.player.X-s.player.W || r.X >= nextX {
+		if r.X+r.W < s.player.X-s.player.W || r.X > s.player.X+260 {
 			continue
 		}
 		above := r.Y - halfPlayer - RubbleMargin - 28
@@ -176,6 +216,4 @@ func autopilotJump(s *playScene) (bool, float64) {
 	}
 
 	return center > target+22 && s.player.VelY > 0, target
-
 }
-

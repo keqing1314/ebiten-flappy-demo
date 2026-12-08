@@ -191,6 +191,18 @@ func (f *PipeField) SetSubmergedY(y float64) {
 	f.submergedY = y
 }
 
+// AnyAhead 报告是否还有管子的右边缘没有越过 x。
+// 导演用它判断「上一拍的管子是否全部通过角色」——奔跑段开始前必须清场，
+// 否则玩家会在不能拍翅膀的状态下被迫穿过最后一根管子。
+func (f *PipeField) AnyAhead(x float64) bool {
+	for _, p := range f.pipes {
+		if p.X+PipeWidth >= x {
+			return true
+		}
+	}
+	return false
+}
+
 // NextGapBottom 返回「玩家右侧所有管子里最低的那个空隙下边缘」。
 // 没有管子时返回 ScreenHeight。熔岩用它算安全下限，确保永远不会堵死还需要穿的洞。
 func (f *PipeField) NextGapBottom(aheadX float64) float64 {

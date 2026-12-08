@@ -125,25 +125,38 @@ func (l *LavaRise) Update() {
 }
 
 // Draw 绘制熔岩体、表面结壳与火焰。
-func (l *LavaRise) Draw(dst, lava *ebiten.Image, flames []*ebiten.Image, offset float64) {
+//
+// flow 是「翻滚的熔岩汤」动画帧，和地面用的 ground_lava（冷却岩壳）不是同一套素材：
+// 熔岩体平铺流动帧，地面则铺在屏幕底部。
+func (l *LavaRise) Draw(dst *ebiten.Image, flow, flames []*ebiten.Image, offset float64) {
 	if !l.Active() || l.top >= ScreenHeight {
 		return
 	}
 
-	// 熔岩体：从熔岩面开始向下平铺。
-	b := lava.Bounds()
-	h := float64(b.Dy())
-	if h > 0 {
-		for y := l.top; y < ScreenHeight; y += h {
-			drawGroundTilesAt(dst, lava, y, offset)
+	// 熔岩体：从熔岩面开始向下平铺流动帧，水平位置跟着世界一起卷动。
+	if len(flow) > 0 {
+		frame := flow[(l.ticks/LavaFlowFrameTicks)%len(flow)]
+		b := frame.Bounds()
+		w, h := float64(b.Dx()), float64(b.Dy())
+		if w > 0 && h > 0 {
+			startX := -math.Mod(offset, w)
+			for y := l.top; y < ScreenHeight; y += h {
+				for x := startX; x < ScreenWidth; x += w {
+					drawSprite(dst, frame, x, y)
+				}
+			}
 		}
 	}
 
-	// 表面：一条深色结壳 + 一条亮色高光。
-	vector.FillRect(dst, 0, float32(l.top-2), ScreenWidth, 2,
-		color.RGBA{R: 0x2a, G: 0x16, B: 0x0e, A: 0xff}, false)
-	vector.FillRect(dst, 0, float32(l.top), ScreenWidth, 1,
-		color.RGBA{R: 0xff, G: 0x9a, B: 0x3d, A: 0xff}, false)
+	// 表面：一条深色结壳 + 一条随熔岩流动起伏的亮边，避免直上直下的生硬切线。
+	for x := 0.0; x < ScreenWidth; x += 4 {
+		wave := math.Sin(x/37+float64(l.ticks)/6.5) * 1.6
+		y := l.top + wave
+		vector.FillRect(dst, float32(x), float32(y-2), 4, 2,
+			color.RGBA{R: 0x2a, G: 0x16, B: 0x0e, A: 0xff}, false)
+		vector.FillRect(dst, float32(x), float32(y), 4, 1,
+			color.RGBA{R: 0xff, G: 0x9a, B: 0x3d, A: 0xff}, false)
+	}
 
 	// 预警：表面上方一条白热闪边，越接近喷发越亮。
 	if l.Warning() {
@@ -151,7 +164,7 @@ func (l *LavaRise) Draw(dst, lava *ebiten.Image, flames []*ebiten.Image, offset 
 		if pulse < 0.15 {
 			pulse = 0.15
 		}
-		vector.FillRect(dst, 0, float32(l.top-3), ScreenWidth, 1,
+		vector.FillRect(dst, 0, float32(l.top-4), ScreenWidth, 1,
 			color.RGBA{R: 0xff, G: 0xf0, B: 0xd0, A: uint8(255 * pulse)}, false)
 	}
 

@@ -40,8 +40,8 @@ const LavaFlameFrameCount = 3
 // 贴图在加载时就已经解码并上传到 GPU（*ebiten.Image），
 // 之后每一帧只需要调用 DrawImage，开销很小。
 type Assets struct {
-	Sky    *ebiten.Image // 背景，640x360，正好铺满逻辑画布
-	Wall   *ebiten.Image // 土管，21x361
+	Sky       *ebiten.Image // 背景，640x360，正好铺满逻辑画布
+	Wall      *ebiten.Image // 土管，21x361
 	Player    *ebiten.Image // 主角菲比的第一帧，77x75（标题画面用）
 	Heart     *ebiten.Image // 血条图标（满心），1920x1920，绘制时按 HUD 尺寸缩放
 	HeartHalf *ebiten.Image // 血条图标（半心），1920x1920，绘制时按 HUD 尺寸缩放
@@ -56,6 +56,10 @@ type Assets struct {
 	LavaEdge      *ebiten.Image   // 普通地面与熔岩地面的焦黑过渡带，44x40
 	Signpost      *ebiten.Image   // 指向第二关的路牌，84x104
 	LavaFlames    []*ebiten.Image // 熔岩地表跳动的火苗动画帧
+
+	// LavaFlow 是上涨熔岩自身的流动动画帧（运行时程序化生成，可无缝平铺）。
+	// 它和 GroundLava 是不同的素材：前者是翻滚的熔岩汤，后者是冷却的岩壳地面。
+	LavaFlow []*ebiten.Image
 
 	// Clouds 是天空的云朵贴图（两种尺寸），按视差滚动绘制。
 	Clouds []*ebiten.Image
@@ -170,6 +174,9 @@ func Load() (*Assets, error) {
 	if a.ItemSlow, _, err = loadImage(dir, "items/item_slow.png"); err != nil {
 		return nil, err
 	}
+
+	// 上涨熔岩的流动帧：周期性噪声在运行时现算，不占用图片资源。
+	a.LavaFlow = newLavaFlowFrames()
 
 	// 使用 Ebitengine 官方示例自带的像素字体 PressStart2P。
 	// 它只包含 ASCII 字形，所以界面上的文字使用英文（中文需要另外引入中文字体）。
